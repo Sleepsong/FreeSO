@@ -43,6 +43,39 @@ namespace FSO.LotView.Components
         public bool HideForCutawayInWall;
         public WallSegments AdjacentWall;
 
+        private bool _WallWindow;
+        /// <summary>
+        /// A window (in a wall): in a basement wall where a foundation lifts the basement above the ground outside, it's drawn
+        /// set into the foundation (see <see cref="Blueprint.BasementWindowOffset"/>).
+        /// </summary>
+        public bool WallWindow
+        {
+            get => _WallWindow;
+            set
+            {
+                if (_WallWindow == value) return;
+                _WallWindow = value;
+                _WorldDirty = true;
+            }
+        }
+
+        private WallSegments _WallAttachment;
+        /// <summary>
+        /// The walls of its tile this object needs (paintings, windows, doors...): it stands as high as they do, so on
+        /// a foundation's edge it goes up with the wall even from the tile outside.
+        /// </summary>
+        public WallSegments WallAttachment
+        {
+            get => _WallAttachment;
+            set
+            {
+                if (_WallAttachment == value) return;
+                _WallAttachment = value;
+                if (blueprint?.Foundations?.Any == true) RefreshAltitude();
+            }
+        }
+        public override WallSegments AttachedWalls => _WallAttachment;
+
         //for ultra lighting in 2d. objects can have a shadow component which handles drawing in 3d.
         private ObjectComponent ShadowComponent;
         public static Func<GameObject, ObjectComponent> MakeShadowComponent;
@@ -83,6 +116,8 @@ namespace FSO.LotView.Components
                 {
                     _BoundsDirty = true;
                     var worldPosition = WorldSpace.GetWorldFromTile(Position);
+                    if (WallWindow && Level == 0 && blueprint != null)
+                        worldPosition += WorldSpace.GetWorldFromTile(blueprint.BasementWindowOffset(new Vector3(0.5f, 0.5f, 0) + Position - MTOffset / 16, Level, AttachedWalls));
                     _World3D = Matrix.CreateTranslation(new Vector3(1.5f, 0.1f, 1.5f)) * Matrix.CreateTranslation(worldPosition);
                     if (GroundAlign != null) _World = GroundAlign.Value * _World;
                     _World3D = Matrix.CreateScale(3f) * Matrix.CreateRotationY(-RadianDirection) * _World3D;
@@ -461,7 +496,7 @@ namespace FSO.LotView.Components
             }
             else _IdleFramesPct = 0;
 
-            if ((HideForCutaway || HideForCutawayInWall) && Level > 0)
+            if ((HideForCutaway || HideForCutawayInWall) && Level >= 0) //(the basement's doors too)
             {
                 if (!(world.BuildMode > 1) && world.DynamicCutaway && Level == world.Level)
                 {
@@ -614,7 +649,7 @@ namespace FSO.LotView.Components
         public void DrawLMap(GraphicsDevice device, sbyte level)
         {
             //#if !DEBUG 
-            if (!Visible || (Position.X < -2043 && Position.Y < -2043) || Level < 1) return;
+            if (!Visible || (Position.X < -2043 && Position.Y < -2043) || Level < 0) return; //(level 0 is the basement)
             //#endif
             dgrp.World = World3D;
             if (this.DrawGroup != null)

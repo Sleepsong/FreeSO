@@ -1224,7 +1224,9 @@ namespace FSO.SimAntics
         {
             if (pos == LotTilePos.OUT_OF_WORLD) return new VMPlacementResult();
             var userOOB = context.IsUserOutOfBounds(pos);
-            if ((((flags & VMPlaceRequestFlags.UserBuildableLimit) > 0) && userOOB) || context.IsOutOfBounds(pos))
+            //a window or door in the basement's edge may have a part in the earth beside it (outside its wall)
+            var basementWall = pos.Level == 0 && Utils.VMBasementWindows.InWall(this) && context.Architecture.BasementNear(pos.TileX, pos.TileY);
+            if (!basementWall && ((((flags & VMPlaceRequestFlags.UserBuildableLimit) > 0) && userOOB) || context.IsOutOfBounds(pos)))
                 return new VMPlacementResult(VMPlacementError.LocationOutOfBounds);
 
             //TODO: speedup with exit early checks
@@ -1237,13 +1239,21 @@ namespace FSO.SimAntics
             {
                 VMPlacementError wallValid = WallChangeValid(wall, direction, true);
                 if (wallValid != VMPlacementError.Success) return new VMPlacementResult(wallValid);
+                //windows on the basement's edge: high ones, where a foundation lifts it above the ground (for the user: none
+                //put in before the rule are moved)
+                if ((flags & VMPlaceRequestFlags.UserBuildableLimit) > 0)
+                {
+                    var basementWindow = Utils.VMBasementWindows.Check(this, pos, direction, context);
+                    if (basementWindow != VMPlacementError.Success) return new VMPlacementResult(basementWindow);
+                }
             }
 
             var floor = arch.GetPreciseFloor(pos);
             VMPlacementError floorValid = FloorChangeValid(floor, pos.Level);
             if (floorValid != VMPlacementError.Success) return new VMPlacementResult(floorValid);
 
-            if (!userOOB && arch.GetTerrainSloped(pos.TileX, pos.TileY)) //sloped
+            //(the basement's floor counts as flat: the ground's slope is above it)
+            if (!userOOB && pos.Level != 0 && arch.GetTerrainSloped(pos.TileX, pos.TileY)) //sloped
             {
                 var slopeValid = SlopeValid();
                 if (slopeValid != VMPlacementError.Success) return new VMPlacementResult(slopeValid);
@@ -1362,6 +1372,13 @@ namespace FSO.SimAntics
 
                 if (Thread != null) ExecuteEntryPoint(6, Thread.Context, true, this);
             }
+
+            //(the world raises wall-mounted things with their wall, on a foundation's edge, and sets basement windows into
+            //it: the walls it needs are the flags' low four bits, turned with it. rotPart above takes them % 15, which mixes
+            //in higher bits: a window's "no corner" (16) made its wall in front read as the one on its right)
+            var needs = (WallSegments)RotateWallSegs((WallSegments)((int)placeFlags & 15), rotate);
+            if (UseWorld && WorldUI is ObjectComponent wallObj) wallObj.WallAttachment = set ? needs : 0;
+            if (set && UseWorld) Utils.VMBasementWindows.NoteSetIn(this, (int)placeFlags, needs);
 
             if (rotPart == 0) return;
 

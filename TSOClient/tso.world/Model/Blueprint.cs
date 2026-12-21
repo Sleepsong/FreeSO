@@ -27,11 +27,12 @@ namespace FSO.LotView.Model
         /// <summary>
         /// Only read these arrays, do not modify them!
         /// </summary>
-        public WallTile[][] Walls;
-        public List<int>[] WallsAt;
+        //per level, by level - 1; [-1] is the basement, level 0 (see LevelArray)
+        public LevelArray<WallTile[]> Walls;
+        public LevelArray<List<int>> WallsAt;
         public WallComponent WallComp;
 
-        public FloorTile[][] Floors;
+        public LevelArray<FloorTile[]> Floors;
         public FloorComponent FloorComp;
         public _3DFloorGeometry FloorGeom;
 
@@ -100,7 +101,7 @@ namespace FSO.LotView.Model
         public float OutsideWeatherTintP;
 
         public RoomLighting[] Light = new RoomLighting[0];
-        public uint[][] RoomMap;
+        public LevelArray<uint[]> RoomMap;
         public byte[] Indoors;
         public List<Room> Rooms = new List<Room>();
 
@@ -135,13 +136,13 @@ namespace FSO.LotView.Model
             }
         
             RoomColors = new Color[65536];
-            this.WallsAt = new List<int>[Stories];
-            this.Walls = new WallTile[Stories][];
-            this.RoomMap = new uint[Stories][];
+            this.WallsAt = new LevelArray<List<int>>(Stories);
+            this.Walls = new LevelArray<WallTile[]>(Stories);
+            this.RoomMap = new LevelArray<uint[]>(Stories);
 
-            this.Floors = new FloorTile[Stories][];
+            this.Floors = new LevelArray<FloorTile[]>(Stories);
 
-            for (int i=0; i<Stories; i++)
+            for (int i = LevelArray<int>.MinIndex; i<Stories; i++) //the basement (-1) and up
             {
                 this.WallsAt[i] = new List<int>();
                 this.Walls[i] = new WallTile[numTiles];
@@ -156,10 +157,185 @@ namespace FSO.LotView.Model
             this.SM64 = new SM64Component(this);
         }
 
+        /// <summary>Foundations on the ground floor (raised tiles and their steps), shared with the simulation. Null for none.</summary>
+        public FoundationMap Foundations;
+
+        /// <summary>The basement's dug out tiles (level 0), shared with the simulation. Null or empty for none.</summary>
+        public BasementMap Basement;
+
+        /// <summary>The staircase pieces standing on foundation steps (see <see cref="FoundationStepsObjects"/>).</summary>
+        public FoundationStepsObjects FoundationSteps;
+
+        /// <summary>Call after <see cref="Foundations"/> or the rooms change: the steps' staircase pieces follow.</summary>
+        public void SyncFoundationSteps()
+        {
+            if (FoundationSteps == null) FoundationSteps = new FoundationStepsObjects(this);
+            FoundationSteps.Sync();
+        }
+
+        private bool HasFoundations => Foundations != null && Foundations.Any;
+
+        /// <summary>The height of a tile's centre: the ground, and the tile's foundation if it has one.</summary>
         public float GetAltitude(int x, int y)
         {
             if (x <= 0 || y <= 0) return 0f;
-            return (AltitudeCenters[((y % Height) * Width + (x % Width))] - BaseAlt) * TerrainFactor;
+            var raise = HasFoundations ? Foundations.RaiseOf(x % Width, y % Height) : 0;
+            return (AltitudeCenters[((y % Height) * Width + (x % Width))] - BaseAlt + raise) * TerrainFactor;
+        }
+
+        /// <summary>
+        /// The height a tile's walls stand at: the ground under the tile, raised to the higher of the foundations either
+        /// side of each wall (a wall on a foundation's edge stands on the foundation, whichever tile it belongs to).
+        /// </summary>
+        public float GetWallAltitude(int x, int y, WallSegments segments)
+        {
+            if (x <= 0 || y <= 0) return 0f;
+            var raise = HasFoundations ? Foundations.WallRaise(x % Width, y % Height, segments) : 0;
+            return (AltitudeCenters[((y % Height) * Width + (x % Width))] - BaseAlt + raise) * TerrainFactor;
+        }
+
+        /// <summary>The height at a tile corner (x, y): the ground, raised to the highest foundation touching the corner.</summary>
+        public float GetCornerAltitude(int x, int y)
+        {
+            if (x <= 0 || y <= 0) return 0f;
+            var raise = HasFoundations ? Foundations.RaiseNear(x, y, 0.25f) : 0;
+            return (AltitudeCenters[((y % Height) * Width + (x % Width))] - BaseAlt + raise) * TerrainFactor;
+        }
+
+        /// <summary>
+        /// The foundation side a camera ray meets first (world units, as <see cref="WorldState.CameraRayAtScreenPos"/> gives
+        /// for the ground floor): its tile, and which side (see <see cref="FoundationMap.Directions"/>). Only sides that
+        /// show on foundations (not decks), facing the camera; a foundation's top in front of one hides it. For painting
+        /// coverings on.
+        /// </summary>
+        public bool FoundationSideAt(Ray ray, out Point tile, out int dir)
+        {
+            tile = Point.Zero;
+            dir = -1;
+            var map = Foundations;
+            if (map == null || !map.Any || Altitude == null) return false;
+            var p = ray.Position / 3; //tile units, and the same distance along the ray
+            var v = ray.Direction / 3;
+            Func<int, int, float> ground = (gx, gy) =>
+            {
+                gx = Math.Max(0, Math.Min(Width - 1, gx));
+                gy = Math.Max(0, Math.Min(Height - 1, gy));
+                return (Altitude[gy * Width + gx] - BaseAlt) * TerrainFactor;
+            };
+            float best = float.MaxValue;
+            bool found = false;
+            for (int y = 0; y < map.Height; y++)
+            {
+                for (int x = 0; x < map.Width; x++)
+                {
+                    var raise = map.RaiseOf(x, y);
+                    if (raise <= 0) continue;
+                    var r = raise * TerrainFactor;
+
+                    // its top (level, at the corners' average)
+                    if (v.Y != 0)
+                    {
+                        var h = (ground(x, y) + ground(x + 1, y) + ground(x, y + 1) + ground(x + 1, y + 1)) / 4 + r;
+                        var t = (h - p.Y) / v.Y;
+                        var q = p + v * t;
+                        if (t > 0 && t < best && q.X >= x && q.X <= x + 1 && q.Z >= y && q.Z <= y + 1)
+                        {
+                            best = t;
+                            found = false;
+                        }
+                    }
+
+                    for (int d = 0; d < 4; d++)
+                    {
+                        if (!map.SidePaintable(x, y, d)) continue; //(a foundation's: decks aren't painted)
+                        var n = FoundationMap.Directions[d];
+                        if (n.X * v.X + n.Y * v.Z >= 0) continue; //facing away
+                        Components.Geometry.Modelled3DFoundation.EdgeEnds(x, y, d, out var a, out var b);
+                        float t;
+                        if (n.X != 0) t = (a.X - p.X) / v.X;
+                        else t = (a.Y - p.Z) / v.Z;
+                        if (t <= 0 || t >= best) continue;
+                        var q = p + v * t;
+                        // how far along the edge, from a to b
+                        float along = (n.X != 0) ? (q.Z - a.Y) / (b.Y - a.Y) : (q.X - a.X) / (b.X - a.X);
+                        if (along < 0 || along > 1) continue;
+                        var g = ground(a.X, a.Y) * (1 - along) + ground(b.X, b.Y) * along;
+                        var bottom = g + (raise - map.SideDrop(x, y, d)) * TerrainFactor;
+                        if (q.Y < bottom || q.Y > g + r) continue;
+                        best = t;
+                        found = true;
+                        tile = new Point(x, y);
+                        dir = d;
+                    }
+                }
+            }
+            if (!found) dir = -1;
+            return found;
+        }
+
+        /// <summary>The highest foundation (in height, like <see cref="InterpAltitude"/>) within <paramref name="radius"/> tiles of a point.</summary>
+        public float FoundationNear(float x, float y, float radius)
+        {
+            return HasFoundations ? Foundations.RaiseNear(x, y, radius) * TerrainFactor : 0f;
+        }
+
+        /// <summary>A tile's own foundation raise, in height (0 for none).</summary>
+        public float FoundationAt(int x, int y)
+        {
+            return HasFoundations ? Foundations.RaiseOf(x, y) * TerrainFactor : 0f;
+        }
+
+        /// <summary>
+        /// The height of an object attached to walls: its tile's, unless a wall it's attached to stands on a higher
+        /// foundation (a window on the outside of a wall on a foundation's edge).
+        /// </summary>
+        /// <summary>
+        /// How far (tiles) a window in a basement wall is set in from the wall's line, where a foundation lifts the basement
+        /// above the ground outside: the foundation's side is the wall's outside there, so the window sits into it as a
+        /// basement window does (it stood out of the brick: it's made for a wall's outside face, half a wall further out).
+        /// </summary>
+        public const float BasementWindowRecess = 0.15f;
+
+        /// <summary>
+        /// Where a window at <paramref name="position"/> (tile units: its tile is the one it's on) on level
+        /// <paramref name="level"/> is drawn moved to (tile units, across the ground): toward the basement by
+        /// <see cref="BasementWindowRecess"/> if a wall it's in (<paramref name="attached"/>) is on the basement's edge with
+        /// a foundation lifting it above the ground outside; nowhere otherwise.
+        /// </summary>
+        public Vector2 BasementWindowOffset(Vector3 position, sbyte level, WallSegments attached)
+        {
+            if (level != 0 || attached == 0 || Basement == null || !Basement.Any || !HasFoundations) return Vector2.Zero;
+            int x = (int)Math.Floor(position.X), y = (int)Math.Floor(position.Y);
+            //a tile's top left wall is its -x side, top right its -y side, bottom right +x, bottom left +y
+            var sides = new (WallSegments seg, int dx, int dy)[]
+            {
+                (WallSegments.TopLeft, -1, 0), (WallSegments.TopRight, 0, -1), (WallSegments.BottomRight, 1, 0), (WallSegments.BottomLeft, 0, 1)
+            };
+            foreach (var side in sides)
+            {
+                if ((attached & side.seg) == 0) continue;
+                int ox = x + side.dx, oy = y + side.dy;
+                bool here = Basement.IsDug(x, y), there = Basement.IsDug(ox, oy);
+                if (here == there) continue;
+                var dugRaise = here ? Foundations.RaiseOf(x, y) : Foundations.RaiseOf(ox, oy);
+                var earthRaise = here ? Foundations.RaiseOf(ox, oy) : Foundations.RaiseOf(x, y);
+                if (dugRaise <= earthRaise) continue;
+                //toward the basement: away from the wall if it's on the basement's side, through it if it's on the earth's
+                var toward = here ? new Vector2(-side.dx, -side.dy) : new Vector2(side.dx, side.dy);
+                return toward * BasementWindowRecess;
+            }
+            return Vector2.Zero;
+        }
+
+        public float WallObjectAltitude(Vector3 position, WallSegments attached)
+        {
+            var result = InterpAltitude(position);
+            if (!HasFoundations || attached == 0) return result;
+            int x = (int)Math.Floor(position.X), y = (int)Math.Floor(position.Y);
+            var own = Foundations.RaiseOf(x, y);
+            var wall = Foundations.WallRaise(x, y, attached);
+            if (wall > own) result += (wall - own) * TerrainFactor;
+            return result;
         }
 
 
@@ -170,7 +346,18 @@ namespace FSO.LotView.Model
             return (Altitude[((y % Height) * Width + (x % Width))]);
         }
 
+        /// <summary>
+        /// The height under a point (tile units): the ground, and the foundation there (partway up, on steps).
+        /// </summary>
         public float InterpAltitude(Vector3 Position)
+        {
+            var result = TerrainAltitude(Position);
+            if (HasFoundations) result += Foundations.RaiseAt(Position.X, Position.Y) * TerrainFactor;
+            return result;
+        }
+
+        /// <summary>The height of the ground itself under a point (tile units), without foundations.</summary>
+        public float TerrainAltitude(Vector3 Position)
         {
             if (Altitude == null) return 0f;
             var baseX = (int)Math.Max(1, Math.Min(Width-1, Math.Floor(Position.X)));

@@ -21,8 +21,48 @@ namespace FSO.LotView.RC
         public Blueprint blueprint;
 
         public List<Dictionary<Tuple<Texture2D, Texture2D>, WallGroupRC>> GroupsByTexture = new List<Dictionary<Tuple<Texture2D, Texture2D>, WallGroupRC>>();
+        /// <summary>The basement's (level 0's) walls: GroupsByTexture is by level - 1 from the ground floor.</summary>
+        public Dictionary<Tuple<Texture2D, Texture2D>, WallGroupRC> BasementGroups = new Dictionary<Tuple<Texture2D, Texture2D>, WallGroupRC>();
 
         public Dictionary<ushort, Wall> WallCache = new Dictionary<ushort, Wall>();
+        /// <summary>
+        /// White, as the walls' tops: keys the basement walls' tops lit as the ground floor apart (see
+        /// <see cref="WallGroupRC.GroundLit"/>), one for each way their light's taken from (see <see cref="TopNudges"/>).
+        /// </summary>
+        private static Texture2D[] GroundTopPx = new Texture2D[5];
+
+        /// <summary>Which way (tiles) a basement wall's top takes its light from: none, or toward a side's tile (+x, -x, +y, -y).</summary>
+        private static readonly Vector2[] TopNudges = { Vector2.Zero, new Vector2(1, 0), new Vector2(-1, 0), new Vector2(0, 1), new Vector2(0, -1) };
+
+        /// <summary>How far toward that side's tile (tiles): to its middle, clear of the wall's line.</summary>
+        public const float TopNudgeDistance = 0.5f;
+
+        /// <summary>
+        /// Whether a tile has something lit on the ground floor over the basement: a floor, or ground (anything but a stairwell's
+        /// hole, which the ground floor's light map leaves dark).
+        /// </summary>
+        private bool GroundSurface(int tx, int ty)
+        {
+            if (tx < 0 || ty < 0 || tx >= blueprint.Width || ty >= blueprint.Height) return false;
+            if (blueprint.Basement?.IsDug(tx, ty) != true) return true;
+            return blueprint.GetFloor((short)tx, (short)ty, 1).Pattern != 0;
+        }
+
+        /// <summary>
+        /// The way a basement wall's top on a tile's line takes its light (an index into <see cref="TopNudges"/>): from the
+        /// side with something lit on the ground floor when only one has (a stairwell's edge: its hole's dark, and the line
+        /// between, where the light was taken, is dark or the basement's), otherwise from the line.
+        /// </summary>
+        private int TopNudge(int x, int y, int topMode)
+        {
+            bool minus, plus;
+            int axis;
+            if (topMode == 0) { minus = GroundSurface(x - 1, y); plus = GroundSurface(x, y); axis = 0; }      //a top left wall: x's line
+            else if (topMode == 1) { minus = GroundSurface(x, y - 1); plus = GroundSurface(x, y); axis = 1; } //a top right wall: y's
+            else return 0;
+            if (minus == plus) return 0;
+            return (axis == 0) ? (plus ? 1 : 2) : (plus ? 3 : 4);
+        }
         public Dictionary<ushort, WallStyle> WallStyleCache = new Dictionary<ushort, WallStyle>();
 
         private Wall GetPattern(ushort id)
@@ -44,6 +84,55 @@ namespace FSO.LotView.RC
             new Vector2(1,1),
             new Vector2(1,-1)
         };
+
+        /// <summary>
+        /// Whether a basement (level 0) wall's pieces get cut down at the ground outside: a foundation lifts some of the
+        /// basement above the ground outside it (see <see cref="EarthAbove(Blueprint, Vector2)"/>).
+        /// </summary>
+        private bool BasementRaised()
+        {
+            var map = blueprint.Basement;
+            var fnd = blueprint.Foundations;
+            return map != null && map.Any && fnd != null && fnd.Any;
+        }
+
+        /// <summary>
+        /// For a point of a basement wall (lot tiles, across the ground): 0 if it's over the basement; if it's outside it (a
+        /// wall on the basement's edge is half outside, and its ends and corners reach out past the edge), how much of the
+        /// storey is above the ground there, from the foundation lifting the basement beside it.
+        /// </summary>
+        public static float EarthAbove(Blueprint blueprint, Vector2 p)
+        {
+            var map = blueprint.Basement;
+            var fnd = blueprint.Foundations;
+            int tx = (int)Math.Floor(p.X), ty = (int)Math.Floor(p.Y);
+            if (map.IsDug(tx, ty)) return 0;
+            int most = 0;
+            for (int dy = -1; dy <= 1; dy++)
+                for (int dx = -1; dx <= 1; dx++)
+                    if ((dx != 0 || dy != 0) && map.IsDug(tx + dx, ty + dy))
+                        most = Math.Max(most, fnd.RaiseOf(tx + dx, ty + dy) - fnd.RaiseOf(tx, ty));
+            return most * blueprint.TerrainFactor / 2.95f;
+        }
+
+        /// <summary>Where a line (lot tiles) from a to b crosses tile edges, 0 to 1 along it, with its ends: it's cut there.</summary>
+        public static List<float> TileCuts(Vector2 a, Vector2 b)
+        {
+            var result = new List<float> { 0, 1 };
+            Action<float, float> cross = (from, to) =>
+            {
+                if (Math.Abs(to - from) < 0.0001f) return;
+                for (var edge = Math.Ceiling(Math.Min(from, to)); edge < Math.Max(from, to); edge++)
+                {
+                    var t = (float)((edge - from) / (to - from));
+                    if (t > 0.001f && t < 0.999f) result.Add(t);
+                }
+            };
+            cross(a.X, b.X);
+            cross(a.Y, b.Y);
+            result.Sort();
+            return result;
+        }
 
         private bool HasRoof(int x, int y, int level)
         {
@@ -73,14 +162,20 @@ namespace FSO.LotView.RC
             var thickness = 0.15f/2;
             var thickDiag = thickness;
             var xz = CutCheckDir[(int)world.CutRotation] * 0.66f;
+            var raisedBasement = BasementRaised();
             if (float.IsNaN(xz.X)) xz = new Vector2();
 
-            //draw walls
-            for (sbyte level = 1; level <= blueprint.Floors.Length; level++)
+            //draw walls: the basement (level 0) and up
+            for (sbyte level = 0; level <= blueprint.Floors.Length; level++)
             {
                 bool canCut = (level == world.Level);
                 if (cutaway && !canCut) continue;
-                if (GroupsByTexture.Count < level) GroupsByTexture.Add(new Dictionary<Tuple<Texture2D, Texture2D>, WallGroupRC>());
+                if (level == 0)
+                {
+                    foreach (var grp2 in BasementGroups.Values) grp2.Dispose();
+                    BasementGroups.Clear();
+                }
+                else if (GroupsByTexture.Count < level) GroupsByTexture.Add(new Dictionary<Tuple<Texture2D, Texture2D>, WallGroupRC>());
                 else
                 {
                     //clear previous data for cutaway
@@ -90,7 +185,7 @@ namespace FSO.LotView.RC
                     }
                     GroupsByTexture[level - 1].Clear();
                 }
-                var grp = GroupsByTexture[level - 1];
+                var grp = (level == 0) ? BasementGroups : GroupsByTexture[level - 1];
 
                 var rMap = blueprint.RoomMap[level - 1];
 
@@ -125,32 +220,74 @@ namespace FSO.LotView.RC
                     var g = Fetch(tex, mask, style, grp);
                     g.UseOffset = (topMode != 4);
 
+                    // a wall on a foundation's edge stands on the foundation: both its faces (either side of the edge) and
+                    // its end caps take the highest foundation beside the line
+                    var mid = (from + to) / 2 + new Vector2(x, y);
+                    var raise = blueprint.FoundationNear(mid.X, mid.Y, 0.2f);
                     var p1 = new Vector3(from.X + x, from.Y + y, 0);
-                    var a1 = blueprint.InterpAltitude(p1) + (level - 1) * 2.95f;
+                    var a1 = blueprint.TerrainAltitude(p1) + raise + (level - 1) * 2.95f;
                     p1.Z = a1;
                     var p2 = new Vector3(to.X + x, to.Y + y, 0);
-                    var a2 = blueprint.InterpAltitude(p2) + (level - 1) * 2.95f;
+                    var a2 = blueprint.TerrainAltitude(p2) + raise + (level - 1) * 2.95f;
                     p2.Z = a2;
 
                     //generate the geometry for this line
                     var l = level - 1;
-                    var baseI = g.Verts.Count;
                     var h1 = (topMode == 4) ? 0.98f : GetWallHeight(p1);
                     var h2 = (topMode == 4) ? 0.98f : GetWallHeight(p2);
+                    //the basement's walls where a foundation lifts it above the ground outside: what's of them outside the
+                    //basement (the outside face of one on its edge, the ends and corners reaching past it) stops at the
+                    //ground there, and their tops are only over the basement: the foundation's own side shows above, as the
+                    //house shows it. Pieces cross tiles at their edges, so they're cut there.
+                    var clip = raisedBasement && level == 0 && topMode != 4;
+                    var lineFrom = from + new Vector2(x, y);
+                    var lineTo = to + new Vector2(x, y);
+                    var cuts = clip ? TileCuts(lineFrom, lineTo) : new List<float> { 0, 1 };
                     var col = (from.X == to.X) ? darker : white;
-                    g.Verts.Add(new WallVertexRC(p1, col, new Vector3(starttc, l, aboveFloor)));
-                    g.Verts.Add(new WallVertexRC(p2, col, new Vector3(endtc, l, aboveFloor)));
-                    g.Verts.Add(new WallVertexRC(p1 + wallHeight * h1, col, new Vector3(starttc, h1 + l, aboveFloor)));
-                    g.Verts.Add(new WallVertexRC(p2 + wallHeight * h2, col, new Vector3(endtc, h2 + l, aboveFloor)));
+                    for (int i = 0; i + 1 < cuts.Count; i++)
+                    {
+                        float s0 = cuts[i], s1 = cuts[i + 1];
+                        var above = clip ? EarthAbove(blueprint, Vector2.Lerp(lineFrom, lineTo, (s0 + s1) / 2)) : 0;
+                        var k1 = Math.Min(MathHelper.Lerp(h1, h2, s0), 1 - above);
+                        var k2 = Math.Min(MathHelper.Lerp(h1, h2, s1), 1 - above);
+                        if (k1 <= 0 && k2 <= 0) continue;
+                        var q1 = Vector3.Lerp(p1, p2, s0);
+                        var q2 = Vector3.Lerp(p1, p2, s1);
+                        var tc1 = MathHelper.Lerp(starttc, endtc, s0);
+                        var tc2 = MathHelper.Lerp(starttc, endtc, s1);
+                        var baseI = g.Verts.Count;
+                        g.Verts.Add(new WallVertexRC(q1, col, new Vector3(tc1, l, aboveFloor)));
+                        g.Verts.Add(new WallVertexRC(q2, col, new Vector3(tc2, l, aboveFloor)));
+                        g.Verts.Add(new WallVertexRC(q1 + wallHeight * k1, col, new Vector3(tc1, k1 + l, aboveFloor)));
+                        g.Verts.Add(new WallVertexRC(q2 + wallHeight * k2, col, new Vector3(tc2, k2 + l, aboveFloor)));
 
-                    g.Indices.Add(baseI); g.Indices.Add(baseI + 2); g.Indices.Add(baseI + 1);
-                    g.Indices.Add(baseI + 2); g.Indices.Add(baseI + 3); g.Indices.Add(baseI + 1);
+                        g.Indices.Add(baseI); g.Indices.Add(baseI + 2); g.Indices.Add(baseI + 1);
+                        g.Indices.Add(baseI + 2); g.Indices.Add(baseI + 3); g.Indices.Add(baseI + 1);
+                    }
 
                     if (topMode < 4)
                     {
-                        var g2 = Fetch(whitepx, whitepx, 0, grp);
+                        //(the groups are fetched as a top goes in them: one left empty can't be made)
+                        WallGroupRC g2 = null;
+                        //a basement wall's top, where it's whole: flush with the ground floor, it's lit as the ground floor
+                        //while that's shown (its own group: see Draw); the basement under it can be dark (a black line)
+                        WallGroupRC gTop = null;
+                        Func<WallGroupRC> groundTop = () =>
+                        {
+                            if (gTop != null) return gTop;
+                            var nudge = TopNudge(x, y, topMode);
+                            var px = GroundTopPx[nudge];
+                            if (px == null || px.IsDisposed || px.GraphicsDevice != device)
+                            {
+                                px = GroundTopPx[nudge] = new Texture2D(device, 1, 1);
+                                px.SetData(new[] { Color.White });
+                            }
+                            gTop = Fetch(px, whitepx, 0, grp);
+                            gTop.GroundLit = true;
+                            gTop.LightNudge = TopNudges[nudge] * TopNudgeDistance;
+                            return gTop;
+                        };
 
-                        baseI = g2.Verts.Count;
                         Vector3 toBack = Vector3.Zero;
 
                         switch (topMode)
@@ -169,15 +306,32 @@ namespace FSO.LotView.RC
                                 break;
                         }
 
-                        var vec = new Vector2(0, 1 + l);
                         h1 -= 0.001f; h2 -= 0.001f;
-                        g2.Verts.Add(new WallVertexRC(p1 + wallHeight * h1, wallTop, new Vector3(0, h1 + l, aboveFloor)));
-                        g2.Verts.Add(new WallVertexRC(p2 + wallHeight * h2, wallTop, new Vector3(0, h2 + l, aboveFloor)));
-                        g2.Verts.Add(new WallVertexRC(p1 + wallHeight * h1 + toBack, wallTop, new Vector3(0, h1 + l, aboveFloor)));
-                        g2.Verts.Add(new WallVertexRC(p2 + wallHeight * h2 + toBack, wallTop, new Vector3(0, h2 + l, aboveFloor)));
+                        //(clipped: its halves either side of the wall's middle, a tile at a time)
+                        var across = clip ? new float[] { 0, 0.5f, 1 } : new float[] { 0, 1 };
+                        var back = new Vector2(toBack.X, toBack.Y);
+                        for (int i = 0; i + 1 < cuts.Count; i++)
+                        {
+                            float s0 = cuts[i], s1 = cuts[i + 1];
+                            for (int j = 0; j + 1 < across.Length; j++)
+                            {
+                                float c0 = across[j], c1 = across[j + 1];
+                                if (clip && EarthAbove(blueprint, Vector2.Lerp(lineFrom, lineTo, (s0 + s1) / 2) + back * ((c0 + c1) / 2)) > 0) continue;
+                                var k1 = MathHelper.Lerp(h1, h2, s0);
+                                var k2 = MathHelper.Lerp(h1, h2, s1);
+                                var q1 = Vector3.Lerp(p1, p2, s0) + wallHeight * k1;
+                                var q2 = Vector3.Lerp(p1, p2, s1) + wallHeight * k2;
+                                var gt = (level == 0 && k1 > 0.9f && k2 > 0.9f) ? groundTop() : (g2 ?? (g2 = Fetch(whitepx, whitepx, 0, grp)));
+                                var baseI = gt.Verts.Count;
+                                gt.Verts.Add(new WallVertexRC(q1 + toBack * c0, wallTop, new Vector3(0, k1 + l, aboveFloor)));
+                                gt.Verts.Add(new WallVertexRC(q2 + toBack * c0, wallTop, new Vector3(0, k2 + l, aboveFloor)));
+                                gt.Verts.Add(new WallVertexRC(q1 + toBack * c1, wallTop, new Vector3(0, k1 + l, aboveFloor)));
+                                gt.Verts.Add(new WallVertexRC(q2 + toBack * c1, wallTop, new Vector3(0, k2 + l, aboveFloor)));
 
-                        g2.Indices.Add(baseI); g2.Indices.Add(baseI + 2); g2.Indices.Add(baseI + 1);
-                        g2.Indices.Add(baseI + 2); g2.Indices.Add(baseI + 3); g2.Indices.Add(baseI + 1);
+                                gt.Indices.Add(baseI); gt.Indices.Add(baseI + 2); gt.Indices.Add(baseI + 1);
+                                gt.Indices.Add(baseI + 2); gt.Indices.Add(baseI + 3); gt.Indices.Add(baseI + 1);
+                            }
+                        }
                     }
                 };
 
@@ -188,7 +342,7 @@ namespace FSO.LotView.RC
                         var comp = blueprint.GetWall(x, y, level);
                         if (comp.Segments != 0)
                         {
-                            float bleedLight = (level == 1 || blueprint.GetFloor(x, y, level).Pattern != 0 || HasRoof(x, y, level)) ? 0 : 1;
+                            float bleedLight = (level <= 1 || blueprint.GetFloor(x, y, level).Pattern != 0 || HasRoof(x, y, level)) ? 0 : 1;
                             if ((comp.Segments & WallSegments.TopLeft) > 0)
                             {
                                 if (comp.TopLeftThick && tlGone(x, y)) { }
@@ -200,7 +354,7 @@ namespace FSO.LotView.RC
                                     forceUp = comp.TopLeftDoor;
                                     float extentBack = 0;
                                     float extentFront = 0;
-                                    float bleedLight2 = (level == 1 || blueprint.GetFloor((short)(x-1), y, level).Pattern != 0 || HasRoof(x-1, y, level)) ? 0 : 1;
+                                    float bleedLight2 = (level <= 1 || blueprint.GetFloor((short)(x-1), y, level).Pattern != 0 || HasRoof(x-1, y, level)) ? 0 : 1;
                                     if (y > 0 && (!tlThick(x, y - 1) || lowBack))
                                     {
                                         extentBack = -thickness;
@@ -234,7 +388,7 @@ namespace FSO.LotView.RC
                                     forceUp = comp.TopRightDoor;
                                     float extentBack = 0;
                                     float extentFront = 0;
-                                    float bleedLight2 = (level == 1 || blueprint.GetFloor(x, (short)(y-1), level).Pattern != 0 || HasRoof(x, y-1, level)) ? 0 : 1;
+                                    float bleedLight2 = (level <= 1 || blueprint.GetFloor(x, (short)(y-1), level).Pattern != 0 || HasRoof(x, y-1, level)) ? 0 : 1;
                                     if (x > 0 && (!trThick(x - 1, y) || lowBack))
                                     {
                                         extentBack = -thickness;
@@ -277,8 +431,8 @@ namespace FSO.LotView.RC
 
                             if ((comp.Segments & WallSegments.HorizontalDiag) > 0)
                             {
-                                var bl2 = (level == 1 || comp.TopLeftStyle != 0) ? 0 : 1;
-                                var bl1 = (level == 1 || comp.TopLeftPattern != 0) ? 0 : 1;
+                                var bl2 = (level <= 1 || comp.TopLeftStyle != 0) ? 0 : 1;
+                                var bl1 = (level <= 1 || comp.TopLeftPattern != 0) ? 0 : 1;
                                 if (comp.TopRightStyle == 1 || comp.TopRightStyle == 255)
                                 {
                                     addLineGeom(x, y, new Vector2(thickDiag, 1+thickDiag), new Vector2(1+thickDiag, thickDiag), comp.BottomRightPattern, (comp.ObjSetTRStyle == 0) ? comp.TopRightStyle : comp.ObjSetTRStyle, 2, 0, 1, bl1);
@@ -297,8 +451,8 @@ namespace FSO.LotView.RC
                             }
                             if ((comp.Segments & WallSegments.VerticalDiag) > 0)
                             {
-                                var bl1 = (level == 1 || comp.TopLeftStyle != 0) ? 0 : 1;
-                                var bl2 = (level == 1 || comp.TopLeftPattern != 0) ? 0 : 1;
+                                var bl1 = (level <= 1 || comp.TopLeftStyle != 0) ? 0 : 1;
+                                var bl2 = (level <= 1 || comp.TopLeftPattern != 0) ? 0 : 1;
                                 if (comp.TopRightStyle == 1 || comp.TopRightStyle == 255)
                                 {
                                     addLineGeom(x, y, new Vector2(-thickDiag, thickDiag), new Vector2(1- thickDiag, 1+thickDiag), comp.BottomLeftPattern, (comp.ObjSetTRStyle == 0) ? comp.TopRightStyle : comp.ObjSetTRStyle, 3, 0, 1, bl1);
@@ -349,12 +503,25 @@ namespace FSO.LotView.RC
             //effect.Parameters["CurrentLevel"].SetValue(state.Level - 1);
             if (GroupsByTexture.Count < state.Level) return;
 
-            for (int i = 0; i < state.Level; i++)
+            //the basement (level 0, i = -1) and up to the level shown
+            var baseOffset = effect.LightOffset;
+            for (int i = -1; i < state.Level; i++)
             {
-                var grp = GroupsByTexture[i];
+                var grp = (i == -1) ? BasementGroups : GroupsByTexture[i];
                 foreach (var g in grp.Values)
                 {
                     if (g.PrimCount == 0) continue;
+                    //(walls find their floor's light by their height: the basement's is moved; its walls' tops, flush with
+                    //the ground floor, take the ground floor's while it's shown)
+                    var groundLit = g.GroundLit && state.Level > 0;
+                    effect.BasementLight = (i == -1) && !groundLit;
+                    if (groundLit)
+                    {
+                        //from the ground floor's cell, at the side with something lit on it (see TopNudge)
+                        var f = effect.WorldToLightFactor * 3; //(a tile)
+                        effect.LightOffset = baseOffset + LightMappedEffect.GroundCellFromBasement + new Vector2(g.LightNudge.X * f.X, g.LightNudge.Y * f.Z);
+                    }
+                    else effect.LightOffset = baseOffset;
                     effect.AnisoTex = g.Pixel;
                     effect.MaskTex = g.Mask;
 
@@ -373,6 +540,8 @@ namespace FSO.LotView.RC
                     }
                 }
             }
+            effect.BasementLight = false;
+            effect.LightOffset = baseOffset;
             if (!gd.RasterizerState.ScissorTestEnable) gd.RasterizerState = RasterizerState.CullNone;
         }
 
@@ -412,9 +581,10 @@ namespace FSO.LotView.RC
             effect.ViewProjection = projection;
 
             //dont care about base texture or offset here.
+            //(the basement's light, level -1, starts with the basement's walls)
             for (int i = light.Level; i < GroupsByTexture.Count; i++)
             {
-                var grp = GroupsByTexture[i];
+                var grp = (i < 0) ? BasementGroups : GroupsByTexture[i];
                 foreach (var g in grp.Values)
                 {
                     if (g.PrimCount == 0) continue;
@@ -461,6 +631,8 @@ namespace FSO.LotView.RC
                 }
             }
             GroupsByTexture.Clear();
+            foreach (var g in BasementGroups.Values) g.Dispose();
+            BasementGroups.Clear();
         }
     }
 
@@ -479,9 +651,24 @@ namespace FSO.LotView.RC
         public int PrimCount;
 
         public bool ClearOnComplete;
+        /// <summary>
+        /// The basement walls' tops where they're whole: flush with the ground floor, they're lit as it is while it's shown.
+        /// Light maps still take them at the basement's height (they're what keep its light in its rooms).
+        /// </summary>
+        public bool GroundLit;
+        /// <summary>For <see cref="GroundLit"/> tops: how far (tiles) from them their light's taken, toward a lit side.</summary>
+        public Vector2 LightNudge;
 
         public void Complete(GraphicsDevice gd)
         {
+            if (Verts.Count == 0 || Indices.Count == 0)
+            {
+                //nothing in it (all its pieces were clipped away, say): no buffers, nothing to draw
+                GVerts = null;
+                GIndices = null;
+                PrimCount = 0;
+                return;
+            }
             GVerts = new VertexBuffer(gd, typeof(WallVertexRC), Verts.Count, BufferUsage.None);
             GVerts.SetData(Verts.ToArray());
             GIndices = new IndexBuffer(gd, IndexElementSize.ThirtyTwoBits, Indices.Count, BufferUsage.None);
@@ -498,8 +685,8 @@ namespace FSO.LotView.RC
 
         public void Dispose()
         {
-            GVerts.Dispose();
-            GIndices.Dispose();
+            GVerts?.Dispose();
+            GIndices?.Dispose();
         }
     }
 }

@@ -739,7 +739,9 @@ namespace FSO.SimAntics
                             //...but some have individual tiles as lit. in this case (# of tiles lit != number of tiles) we want to treat them as separate.
                             if ((flags2 & (VMEntityFlags2.ArchitectualWindow | VMEntityFlags2.ArchitectualDoor)) > 0) //definitely separate
                             {
-                                foreach (var subent in objs)
+                                //the basement's windows and doors look out onto earth: no daylight comes through them, but for
+                                //windows up where a foundation lifts it above the ground
+                                foreach (var subent in (info2.Room.Floor < 0) ? objs.Where(x => Utils.VMBasementWindows.LetsDaylightIn(x, this)) : objs)
                                 {
                                     light.Lights.Add(new LotView.LMap.LightData(
                                         new Vector2(subent.Position.x, subent.Position.y), 
@@ -937,7 +939,7 @@ namespace FSO.SimAntics
         public void RegisterObjectPos(VMEntity obj, bool roomChange)
         {
             var pos = obj.Position;
-            if (pos.Level < 1) return;
+            if (pos.Level < 0) return;
 
             //add object to room
             var room = GetObjectRoom(obj);
@@ -1064,7 +1066,7 @@ namespace FSO.SimAntics
 
         public bool CheckWallValid(LotTilePos pos, WallTile wall)
         {
-            if (wall.Segments > 0 && Architecture.GetTerrainSloped(pos.TileX, pos.TileY)) return false;
+            if (wall.Segments > 0 && pos.Level != 0 && Architecture.GetTerrainSloped(pos.TileX, pos.TileY)) return false; //(not the basement's)
             var objs = ObjectQueries.GetObjectsAt(pos);
             if (objs == null) return true;
             foreach (var obj in objs)
@@ -1087,8 +1089,9 @@ namespace FSO.SimAntics
 
         public VMSolidResult SolidToAvatars(LotTilePos pos)
         {
-            if (IsOutOfBounds(pos) || (pos.Level < 1) || 
-                (pos.Level != 1 && Architecture.GetFloor(pos.TileX, pos.TileY, pos.Level).Pattern == 0)) return new VMSolidResult { Solid = true };
+            if (IsOutOfBounds(pos) || (pos.Level < 0) || 
+                ((pos.Level != 1 || Architecture.Basement?.IsDug(pos.TileX, pos.TileY) == true) //(over the basement, no floor is air)
+                && Architecture.GetFloor(pos.TileX, pos.TileY, pos.Level).Pattern == 0)) return new VMSolidResult { Solid = true };
             var objs = ObjectQueries.GetObjectsAt(pos);
             if (objs == null) return new VMSolidResult();
             foreach (var obj in objs)
@@ -1106,7 +1109,8 @@ namespace FSO.SimAntics
 
         public bool IsOutOfBounds(LotTilePos pos)
         {
-            return (pos.x < 0 || pos.y < 0 || pos.Level < 1 || pos.TileX >= _Arch.Width || pos.TileY >= _Arch.Height || pos.Level > _Arch.Stories);
+            return (pos.x < 0 || pos.y < 0 || pos.Level < 0 || pos.TileX >= _Arch.Width || pos.TileY >= _Arch.Height || pos.Level > _Arch.Stories
+                || (pos.Level == 0 && _Arch.Basement?.IsDug(pos.TileX, pos.TileY) != true)); //the basement: only its dug out tiles
         }
 
 
@@ -1122,7 +1126,8 @@ namespace FSO.SimAntics
             {
                 if (pos.TileX < 0 || pos.TileX >= _Arch.Width) return false;
                 else if (pos.TileY < 0 || pos.TileY >= _Arch.Height) return false;
-                else if (pos.Level < 1 || pos.Level > _Arch.BuildableFloors) return false;
+                else if (pos.Level < 0 || pos.Level > _Arch.BuildableFloors) return false;
+                else if (pos.Level == 0 && _Arch.Basement?.IsDug(pos.TileX, pos.TileY) != true) return true; //earth
                 else
                 {
                     return !fine [pos.TileX + pos.TileY * _Arch.Width];
@@ -1131,7 +1136,8 @@ namespace FSO.SimAntics
             else
             {
                 var area = Architecture.BuildableArea;
-                return (pos.TileX < area.X || pos.TileY < area.Y || pos.Level < 1 || pos.TileX >= area.Right || pos.TileY >= area.Bottom || pos.Level > _Arch.BuildableFloors);
+                return (pos.TileX < area.X || pos.TileY < area.Y || pos.Level < 0 || pos.TileX >= area.Right || pos.TileY >= area.Bottom || pos.Level > _Arch.BuildableFloors
+                    || (pos.Level == 0 && _Arch.Basement?.IsDug(pos.TileX, pos.TileY) != true)); //earth
             }
         }
 
@@ -1197,7 +1203,7 @@ namespace FSO.SimAntics
             VMPlacementError status = VMPlacementError.Success;
             VMEntity statusObj = null;
 
-            if (footprint == null || pos.Level < 1)
+            if (footprint == null || pos.Level < 0) //(level 0 is the basement: things collide there too)
             {
                 return new VMPlacementResult(status);
             }
@@ -1251,7 +1257,7 @@ namespace FSO.SimAntics
             VMPlacementError status = (noFloor)?VMPlacementError.HeightNotAllowed:VMPlacementError.Success;
             VMEntity statusObj = null;
 
-            if (footprint == null || pos.Level < 1)
+            if (footprint == null || pos.Level < 0) //(level 0 is the basement: things collide there too)
             {
                 return new VMPlacementResult { Status = status };
             }
@@ -1315,7 +1321,7 @@ namespace FSO.SimAntics
         {
             if (pos.TileX < 0 || pos.TileX >= _Arch.Width) return 0;
             else if (pos.TileY < 0 || pos.TileY >= _Arch.Height) return 0;
-            else if (pos.Level < 1 || pos.Level > _Arch.Stories) return 0;
+            else if (pos.Level < 0 || pos.Level > _Arch.Stories) return 0; //(level 0 is the basement)
             else
             {
                 uint tileRoom = Architecture.Rooms[pos.Level - 1].Map[pos.TileX + pos.TileY * _Arch.Width];

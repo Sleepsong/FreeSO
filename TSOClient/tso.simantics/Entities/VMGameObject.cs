@@ -46,10 +46,19 @@ namespace FSO.SimAntics
             switch (var)
             {
                 case VMStackObjectVariable.Flags:
-                    if (UseWorld) RefreshHideForCutaway((VMEntityFlags)value, (VMEntityFlags2)GetValue(VMStackObjectVariable.FlagField2));
+                    if (UseWorld)
+                    {
+                        var flags2 = (VMEntityFlags2)GetValue(VMStackObjectVariable.FlagField2);
+                        RefreshHideForCutaway((VMEntityFlags)value, flags2);
+                        RefreshWallWindow(flags2);
+                    }
                     break;
                 case VMStackObjectVariable.FlagField2:
-                    if (UseWorld) RefreshHideForCutaway((VMEntityFlags)GetValue(VMStackObjectVariable.Flags), (VMEntityFlags2)value);
+                    if (UseWorld)
+                    {
+                        RefreshHideForCutaway((VMEntityFlags)GetValue(VMStackObjectVariable.Flags), (VMEntityFlags2)value);
+                        RefreshWallWindow((VMEntityFlags2)value);
+                    }
                     break;
 
             }
@@ -72,6 +81,12 @@ namespace FSO.SimAntics
             var component = (ObjectComponent)WorldUI;
             component.HideForCutaway = (flags & VMEntityFlags.HideForCutaway) > 0;
             component.HideForCutawayInWall = VM.GlobTS1 && (flags2 & VMEntityFlags2.ArchitectualDoor) > 0;
+        }
+
+        /// <summary>A window's drawn set into a foundation, in a basement wall (see ObjectComponent.WallWindow).</summary>
+        private void RefreshWallWindow(VMEntityFlags2 flags2)
+        {
+            ((ObjectComponent)WorldUI).WallWindow = (flags2 & VMEntityFlags2.ArchitectualWindow) > 0;
         }
 
         public bool RefreshGraphic()

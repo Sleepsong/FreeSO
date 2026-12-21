@@ -203,8 +203,10 @@ namespace FSO.SimAntics.Utils
                     {
                         var tPos = pos + WLSubOff[direction / 2]; //get the other side of the wall
                         if (target.OutsideClip((short)tPos.X, (short)tPos.Y, level)) return false; //both sides of wall must be in bounds
+                        //in the basement, a wall needs the basement on at least one side (its edge against the earth is fine)
+                        if (level == 0 && !target.Basement.IsDug(pos.X, pos.Y) && !target.Basement.IsDug(tPos.X, tPos.Y)) return false;
                         wall = target.GetWall((short)tPos.X, (short)tPos.Y, level);
-                        if (!(level == 1 || target.Supported[level - 2][pos.Y * target.Width + pos.X] || target.Supported[level - 2][tPos.Y * target.Width + tPos.X])) return false;
+                        if (!(level <= 1 || target.Supported[level - 2][pos.Y * target.Width + pos.X] || target.Supported[level - 2][tPos.Y * target.Width + tPos.X])) return false;
                         if ((wall.Segments & AnyDiag) == 0)
                         {
                             wall.Segments |= WLSubSeg[direction / 2];
@@ -213,7 +215,9 @@ namespace FSO.SimAntics.Utils
                         else return false;
                     } else
                     {
-                        if (!(level == 1 || target.Supported[level - 2][pos.Y * target.Width + pos.X])) return false;
+                        //a diagonal wall in the basement: within a dug tile
+                        if (level == 0 && !target.Basement.IsDug(pos.X, pos.Y)) return false;
+                        if (!(level <= 1 || target.Supported[level - 2][pos.Y * target.Width + pos.X])) return false;
                     }
                 }
                 else return false;
@@ -821,6 +825,32 @@ namespace FSO.SimAntics.Utils
             new int[] {1,-1}
         };
 
+        /// <summary>
+        /// In the basement (level 0), the tiles where the earth's sides are, which cut away as walls do: the dug out tiles next
+        /// to earth, and the earth next to them (diagonally too). Null on other levels, or with nothing dug.
+        /// </summary>
+        public static bool[] EarthEdges(VMArchitecture target, sbyte floor)
+        {
+            var map = target.Terrain?.Basement;
+            if (floor != 0 || map == null || !map.Any) return null;
+            var result = new bool[target.Width * target.Height];
+            for (int y = 0; y < target.Height; y++)
+            {
+                for (int x = 0; x < target.Width; x++)
+                {
+                    var dug = map.IsDug(x, y);
+                    for (int dy = -1; dy <= 1 && !result[y * target.Width + x]; dy++)
+                        for (int dx = -1; dx <= 1; dx++)
+                            if ((dx != 0 || dy != 0) && map.IsDug(x + dx, y + dy) != dug)
+                            {
+                                result[y * target.Width + x] = true;
+                                break;
+                            }
+                }
+            }
+            return result;
+        }
+
         public static bool[] GenerateRoomCut(VMArchitecture target, sbyte floor, WorldRotation dir, HashSet<uint> cutRooms)
         {
             var result = new bool[target.Width*target.Height];
@@ -830,6 +860,7 @@ namespace FSO.SimAntics.Utils
             var walls = target.Walls[floor - 1];
 
             var width = target.Width;
+            var earth = EarthEdges(target, floor);
 
             for (int y1=0;y1<target.Height; y1++)
             {
@@ -840,6 +871,7 @@ namespace FSO.SimAntics.Utils
                         && (offset + 1 < walls.Length && walls[offset + 1].Segments == 0)
                         && (offset - width > 0 && walls[offset - width].Segments == 0)
                         && (offset - 1 > 0 && walls[offset - 1].Segments == 0)
+                        && (earth == null || !earth[offset])
                         )
                     {
                         offset++;
@@ -881,6 +913,7 @@ namespace FSO.SimAntics.Utils
         {
             var walls = target.Walls[floor - 1];
             var width = target.Width;
+            var earth = EarthEdges(target, floor);
             bool change = false;
             for (int x = rect.Left; x < rect.Right; x++)
             {
@@ -893,6 +926,7 @@ namespace FSO.SimAntics.Utils
                         && (offset + 1 < walls.Length && walls[offset + 1].Segments == 0)
                         && (offset - width > 0 && walls[offset - width].Segments == 0)
                         && (offset - 1 > 0 && walls[offset - 1].Segments == 0)
+                        && (earth == null || !earth[offset])
                         ) continue;
 
                     if (!cuts[offset])

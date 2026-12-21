@@ -34,7 +34,19 @@ namespace FSO.LotView.Components
         private IndexBuffer IndexBuffer;
         private IndexBuffer GridIndexBuffer;
         private IndexBuffer TGridIndexBuffer;
+        private int BasementGridPrimitives;
+        private IndexBuffer BasementGridIndexBuffer; //the grid over the basement's dug out tiles, drawn on its floor
         public VertexBuffer VertexBuffer;
+        /// <summary>
+        /// The ground without foundations raising it, where something open stands over it (a column deck): the lot's
+        /// own ground (grass, sand, whatever it is) is drawn there from these. Null when there's nothing like that.
+        /// </summary>
+        public VertexBuffer GroundVertexBuffer;
+        /// <summary>
+        /// The lot's ground, unraised (no foundations): the grid's drawn on it a storey down while the basement's shown, over
+        /// the basement and the void round it (see DrawBasementGrid).
+        /// </summary>
+        public VertexBuffer EarthVertexBuffer;
         public float Alpha = 1f;
 
         private TerrainType LightType = TerrainType.GRASS;
@@ -211,7 +223,14 @@ namespace FSO.LotView.Components
                 VertexBuffer.Dispose();
                 GridIndexBuffer?.Dispose();
                 TGridIndexBuffer?.Dispose();
+                BasementGridIndexBuffer?.Dispose();
+                BasementGridIndexBuffer = null;
+                BasementGridPrimitives = 0;
             }
+            GroundVertexBuffer?.Dispose();
+            GroundVertexBuffer = null;
+            EarthVertexBuffer?.Dispose();
+            EarthVertexBuffer = null;
 
             /** Convert rectangle to world units **/
             var quads = Size.Width;
@@ -240,10 +259,12 @@ namespace FSO.LotView.Components
                     var bl = new Vector3(tl.X, 0.0f, tl.Z + quadHeight);
                     var br = new Vector3(tl.X + quadWidth, 0.0f, tl.Z + quadHeight);
 
-                    tl.Y = GetElevationPoint(x, y);
-                    tr.Y = GetElevationPoint(x + 1, y);
-                    bl.Y = GetElevationPoint(x, y + 1);
-                    br.Y = GetElevationPoint(x + 1, y + 1);
+                    // a foundation raises the whole tile (the floors drawn on it, on every level, use these vertices)
+                    var raise = Bp.FoundationAt(x, y) * 3;
+                    tl.Y = GetElevationPoint(x, y) + raise;
+                    tr.Y = GetElevationPoint(x + 1, y) + raise;
+                    bl.Y = GetElevationPoint(x, y + 1) + raise;
+                    br.Y = GetElevationPoint(x + 1, y + 1) + raise;
 
                     Indexes[indexOffset++] = geomOffset;
                     Indexes[indexOffset++] = (geomOffset + 1);
@@ -267,11 +288,45 @@ namespace FSO.LotView.Components
                 }
             }
 
-            var GridIndices = (Bp.FineArea != null) ? GetGridIndicesForFine(Bp.FineArea, quads) : GetGridIndicesForArea(Bp.BuildableArea, quads);
+            //the grid on the ground leaves out the basement's dug out tiles (it would hide the basement below); they get
+            //their own, drawn on the basement's floor while it's shown
+            var buildable = (Bp.FineArea != null) ? (bool[])Bp.FineArea.Clone() : AreaTiles(Bp.BuildableArea, quads);
+            var dug = DugTiles(quads);
+            var GridIndices = GetGridIndicesForFine(Without(buildable, dug, false), quads);
+            var BasementGridIndices = (dug == null) ? new int[0] : GetGridIndicesForFine(Without(buildable, dug, true), quads);
             var TGridIndices = GetGridIndicesForArea(Bp.TargetBuildableArea, quads);
 
             VertexBuffer = new VertexBuffer(device, typeof(TerrainParallaxVertex), Geom.Length, BufferUsage.None);
             VertexBuffer.SetData(Geom);
+
+            if (HasOpenFoundations())
+            {
+                // the same ground, unraised: copies of the raised tiles brought back down to it
+                var ground = (TerrainParallaxVertex[])Geom.Clone();
+                for (var y = 0; y < quads; y++)
+                {
+                    for (var x = 0; x < quads; x++)
+                    {
+                        var raise = Bp.FoundationAt(x, y) * 3;
+                        if (raise == 0) continue;
+                        for (int v = 0; v < 4; v++) ground[(y * quads + x) * 4 + v].Position.Y -= raise;
+                    }
+                }
+                GroundVertexBuffer = new VertexBuffer(device, typeof(TerrainParallaxVertex), ground.Length, BufferUsage.None);
+                GroundVertexBuffer.SetData(ground);
+            }
+
+            {
+                // the ground unraised, for the grid while the basement's shown
+                var earth = (TerrainParallaxVertex[])Geom.Clone();
+                for (int v = 0; v < earth.Length; v++)
+                {
+                    var tile = v / 4;
+                    earth[v].Position.Y -= Bp.FoundationAt(tile % quads, tile / quads) * 3;
+                }
+                EarthVertexBuffer = new VertexBuffer(device, typeof(TerrainParallaxVertex), earth.Length, BufferUsage.None);
+                EarthVertexBuffer.SetData(earth);
+            }
 
             IndexBuffer = new IndexBuffer(device, IndexElementSize.ThirtyTwoBits, sizeof(int) * Indexes.Length, BufferUsage.None);
             IndexBuffer.SetData(Indexes);
@@ -285,6 +340,13 @@ namespace FSO.LotView.Components
                 GridIndexBuffer = new IndexBuffer(device, IndexElementSize.ThirtyTwoBits, sizeof(int) * GridIndices.Length, BufferUsage.None);
                 GridIndexBuffer.SetData(GridIndices);
                 GridPrimitives = GridIndices.Length / primLength;
+            }
+
+            if (BasementGridIndices.Length > 0)
+            {
+                BasementGridIndexBuffer = new IndexBuffer(device, IndexElementSize.ThirtyTwoBits, sizeof(int) * BasementGridIndices.Length, BufferUsage.None);
+                BasementGridIndexBuffer.SetData(BasementGridIndices);
+                BasementGridPrimitives = BasementGridIndices.Length / primLength;
             }
 
             if (TGridIndices.Length > 0)
@@ -313,6 +375,37 @@ namespace FSO.LotView.Components
             var offset = (y - 1) * Size.Width + x - 1;
             if (offset < 0) return 1;
             return GrassState[offset] / 255f;
+        }
+
+        /// <summary>Which tiles are dug out for the basement (null if none are).</summary>
+        private bool[] DugTiles(int quads)
+        {
+            var map = Bp.Basement;
+            if (map == null || !map.Any) return null;
+            var result = new bool[quads * quads];
+            for (int y = 0; y < Math.Min(quads, map.Height); y++)
+                for (int x = 0; x < Math.Min(quads, map.Width); x++)
+                    result[x + y * quads] = map.Dug[x + y * map.Width] != 0;
+            return result;
+        }
+
+        /// <summary>The tiles of <paramref name="area"/> that are (or with <paramref name="keep"/> false, aren't) in <paramref name="dug"/>.</summary>
+        private static bool[] Without(bool[] area, bool[] dug, bool keep)
+        {
+            if (dug == null) return area;
+            var result = new bool[area.Length];
+            for (int i = 0; i < area.Length; i++) result[i] = area[i] && (i < dug.Length && dug[i]) == keep;
+            return result;
+        }
+
+        private static bool[] AreaTiles(Rectangle area, int quads)
+        {
+            area = Rectangle.Intersect(area, new Rectangle(0, 0, quads, quads));
+            var fine = new bool[quads * quads];
+            for (var y = 0; y < area.Height; y++)
+                for (var x = 0; x < area.Width; x++)
+                    fine[x + area.X + (y + area.Y) * quads] = true;
+            return fine;
         }
 
         private int[] GetGridIndicesForArea(Rectangle area, int quads)
@@ -504,6 +597,10 @@ namespace FSO.LotView.Components
 
             var floors = new HashSet<sbyte>();
             for (sbyte f = 0; f < world.Level; f++) floors.Add(f);
+            //the basement (-1) is always drawn under the ground (which hides it, but for the holes over it); while it's
+            //shown, all above it is hidden, as above any floor shown: the ground floor too, leaving the basement on the void
+            //(see WorldStatic.DrawBg)
+            floors.Add(-1);
             var pass = Effect.CurrentTechnique.Passes[(_3d) ? 2 : WorldConfig.Current.PassOffset];
             Bp.FloorGeom.DrawFloor(device, Effect, world.Zoom, world.Rotation, world.Rooms.RoomMaps, floors, pass, state: world, screenAlignUV: !nonIso, withCeilings: true);
             Effect.GrassShininess = 0.02f;// (float)0.25);
@@ -529,7 +626,10 @@ namespace FSO.LotView.Components
             }
 
             grassDensity *= GrassDensityScale;
+            var underDeck = Bp.FloorGeom.UnderDeckGrass(out var underDeckPrims); //(the grass under column decks, unraised)
+            if (GroundVertexBuffer == null) underDeckPrims = 0;
             var primitives = Bp.FloorGeom.SetGrassIndices(device, Effect, world);
+            var grassIndices = device.Indices;
 
             var parallax = false;
 
@@ -543,6 +643,7 @@ namespace FSO.LotView.Components
                 Effect.RoomMap = world.Rooms.RoomMaps[0];
                 Effect.SetTechnique(GrassTechniques.DrawBlades);
                 int grassNum = (int)Math.Ceiling(GrassHeight / (float)grassScale);
+                if (world.Level < 1) grassNum = 0; //(the basement's shown: the ground and its grass are hidden)
                 
                 RenderTargetBinding[] rts = null;
                 if (FSOEnvironment.UseMRT)
@@ -580,6 +681,14 @@ namespace FSO.LotView.Components
                         pass = Effect.CurrentTechnique.Passes[(_3d)?((parallax)?3:2):WorldConfig.Current.PassOffset];
                         pass.Apply();
                         device.DrawIndexedPrimitives(PrimitiveType.TriangleList, 0, 0, primitives);
+                        if (underDeckPrims > 0)
+                        {
+                            device.SetVertexBuffer(GroundVertexBuffer);
+                            device.Indices = underDeck;
+                            device.DrawIndexedPrimitives(PrimitiveType.TriangleList, 0, 0, underDeckPrims);
+                            device.SetVertexBuffer(VertexBuffer);
+                            device.Indices = grassIndices;
+                        }
                     }
                     if (FSOEnvironment.UseMRT)
                     {
@@ -623,9 +732,17 @@ namespace FSO.LotView.Components
                             Content.Content.Get().TS1 ?
                             new Vector4(1.0f, 1.0f, 1.0f, 0.8f) :
                             new Vector4(0.0f, 0.0f, 0.0f, 0.8f);
-                        device.Indices = GridIndexBuffer;
-                        pass.Apply();
-                        device.DrawIndexedPrimitives(PrimitiveType.TriangleList, 0, 0, GridPrimitives);
+                        if (world.Level == 0)
+                        {
+                            //in the basement: the grid on its floor (a storey down) and round it, not the ground's above
+                            DrawBasementGrid(device, pass, grassScale, altOff, PrimitiveType.TriangleList);
+                        }
+                        else
+                        {
+                            device.Indices = GridIndexBuffer;
+                            pass.Apply();
+                            device.DrawIndexedPrimitives(PrimitiveType.TriangleList, 0, 0, GridPrimitives);
+                        }
                     }
                     else
                     {
@@ -640,10 +757,14 @@ namespace FSO.LotView.Components
                         }
 
                         Effect.DiffuseColor = new Vector4(0, 0, 0, 1.0f);
-                        device.Indices = GridIndexBuffer;
                         pass = Effect.CurrentTechnique.Passes[(_3d) ? 1 : 0];
-                        pass.Apply();
-                        device.DrawIndexedPrimitives(PrimitiveType.LineList, 0, 0, GridPrimitives);
+                        if (world.Level == 0) DrawBasementGrid(device, pass, grassScale, altOff, PrimitiveType.LineList);
+                        else
+                        {
+                            device.Indices = GridIndexBuffer;
+                            pass.Apply();
+                            device.DrawIndexedPrimitives(PrimitiveType.LineList, 0, 0, GridPrimitives);
+                        }
                     }
 
 
@@ -655,6 +776,31 @@ namespace FSO.LotView.Components
                     }
                 }
             });
+        }
+
+        /// <summary>
+        /// The grid while the basement's shown: on its floor and round it, a storey down (from the unraised ground:
+        /// foundations are above, hidden). The ground's grid (all but the dug out tiles) and the basement's together.
+        /// </summary>
+        private void DrawBasementGrid(GraphicsDevice device, EffectPass pass, float grassScale, float altOff, PrimitiveType type)
+        {
+            Effect.World = Matrix.Identity * Matrix.CreateTranslation(0, (18 / 522f) * grassScale - altOff - 2.95f * 3, 0);
+            if (EarthVertexBuffer != null) device.SetVertexBuffer(EarthVertexBuffer);
+            if (GridPrimitives > 0 && GridIndexBuffer != null)
+            {
+                device.Indices = GridIndexBuffer;
+                pass.Apply();
+                device.DrawIndexedPrimitives(type, 0, 0, GridPrimitives);
+            }
+            //the basement's own grid on its floor, which a foundation above raises with it
+            device.SetVertexBuffer(VertexBuffer);
+            if (BasementGridPrimitives > 0 && BasementGridIndexBuffer != null)
+            {
+                device.Indices = BasementGridIndexBuffer;
+                pass.Apply();
+                device.DrawIndexedPrimitives(type, 0, 0, BasementGridPrimitives);
+            }
+            device.SetVertexBuffer(VertexBuffer);
         }
 
         public void DrawLMap(GraphicsDevice gd, LightData light, Matrix projection, Matrix lightTransform)
@@ -850,6 +996,16 @@ namespace FSO.LotView.Components
             }
         }
 
+        /// <summary>Whether any foundation leaves the ground under it to be seen (a column deck).</summary>
+        private bool HasOpenFoundations()
+        {
+            var map = Bp.Foundations;
+            if (map == null || !map.Any) return false;
+            for (int i = 0; i < map.Raise.Length; i++)
+                if (map.Raise[i] > 0 && map.Kind[i] == (byte)FoundationKind.ColumnDeck) return true;
+            return false;
+        }
+
         public void Dispose()
         {
             if (VertexBuffer != null)
@@ -858,8 +1014,11 @@ namespace FSO.LotView.Components
                 VertexBuffer.Dispose();
                 GridIndexBuffer?.Dispose();
                 TGridIndexBuffer?.Dispose();
+                BasementGridIndexBuffer?.Dispose();
+                EarthVertexBuffer?.Dispose();
                 GridTex?.Dispose();
             }
+            GroundVertexBuffer?.Dispose();
         }
     }
 }

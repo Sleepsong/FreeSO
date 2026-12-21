@@ -408,7 +408,9 @@ namespace FSO.LotView
             }
             else
             {
-                targHeight = Math.Max((Blueprint.InterpAltitude(new Vector3(State.Camera.Position.X, State.Camera.Position.Z, 0) / 3) + (State.Level - 1) * 2.95f) * 3, terrainHeight);
+                targHeight = (Blueprint.InterpAltitude(new Vector3(State.Camera.Position.X, State.Camera.Position.Z, 0) / 3) + (State.Level - 1) * 2.95f) * 3;
+                //not below the ground, except to look at the basement (level 0)
+                if (State.Level > 0) targHeight = Math.Max(targHeight, terrainHeight);
             }
 
             return new Tuple<float, float>(terrainHeight, targHeight);
@@ -651,7 +653,8 @@ namespace FSO.LotView
             BoundView();
             State._2D.PreciseZoom = State.PreciseZoom;
             State.OutsideColor = Blueprint.OutsideColor;
-            FSO.Common.Rendering.Framework.GameScreen.ClearColor = new Color(new Color(0x72, 0x72, 0x72).ToVector4() * State.OutsideColor.ToVector4());
+            FSO.Common.Rendering.Framework.GameScreen.ClearColor = (State.Level < 1) ? Color.Black //(the basement's shown: round it is the void, see WorldStatic.DrawBg)
+                : new Color(new Color(0x72, 0x72, 0x72).ToVector4() * State.OutsideColor.ToVector4());
             foreach (var sub in Blueprint.SubWorlds) sub.PreDraw(device, State);
             State.UpdateInterpolation();
             if (Blueprint != null)
