@@ -27,6 +27,9 @@ namespace FSO.Client.UI.Panels.LotControls
 
         ushort Pattern;
 
+        /// <summary>Whether Shift fills a whole room with this floor: not for water and pools.</summary>
+        public bool FillsRooms => Pattern < 65534;
+
         public UIFloorPainter (VM vm, LotView.World world, ILotControl parent, List<int> parameters)
         {
             Pattern = (ushort)parameters[0];
@@ -79,7 +82,11 @@ namespace FSO.Client.UI.Panels.LotControls
             }*/
             if (Modifiers.IsSet(UILotControlModifiers.SHIFT) && pattern < 65534)
             {
-                if (Commands.Count == 0 || Commands[0].Type != VMArchitectureCommandType.FLOOR_FILL)
+                //(while Shift stays down, or is latched from a second screen, the fill is for where the cursor is now,
+                //with the pattern and floor as they are now: it used to stay where Shift went down)
+                if (Commands.Count == 0 || Commands[0].Type != VMArchitectureCommandType.FLOOR_FILL
+                    || (!Drawing && (Commands[0].x != cursor.X || Commands[0].y != cursor.Y
+                        || Commands[0].pattern != pattern || Commands[0].level != World.State.Level)))
                 {
                     Commands.Clear();
                     vm.Context.Architecture.SignalRedraw();

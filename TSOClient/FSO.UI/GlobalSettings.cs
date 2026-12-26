@@ -65,6 +65,7 @@ namespace FSO.Client
             { "FastDepth2D", "true"},
             { "DualScreen", "true"},
             { "DualScreenSwap", "false"},
+            { "DualScreenHints", "true"},
             { "Lighting", "true"},
             { "FXVolume", "10"},
             { "MusicVolume", "10"},
@@ -158,6 +159,8 @@ namespace FSO.Client
         public bool DualScreen { get; set; }
         /// <summary>Swap the screens: the game on the other display (the Thor's bottom screen, or a TV or monitor), the controls on this one. Applied at once.</summary>
         public bool DualScreenSwap { get; set; }
+        /// <summary>With the lot's controls on a second screen: the controller's button hints still show over the lot. (That screen lists the buttons, so they can be turned off there.)</summary>
+        public bool DualScreenHints { get; set; }
         public bool Lighting { get; set; }
         public byte FXVolume { get; set; }
         public byte MusicVolume { get; set; }
