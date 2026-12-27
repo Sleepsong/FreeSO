@@ -647,7 +647,27 @@ namespace FSO.Client.UI.Framework
         public Vector2 FlooredLocalPoint(Vector2 point)
         {
             var pos = LocalPoint(point);
-            return new Vector2((float)Math.Floor(pos.X), (float)Math.Floor(pos.Y));
+            return new Vector2(PixelSnap.Floor(pos.X), PixelSnap.Floor(pos.Y));
+        }
+
+        /// <summary>
+        /// Draws a texture from a local point, on whole screen pixels. Its position has always been floored to a
+        /// pixel; its far edges are now too, by the same rule. So textures that meet along an edge in local units
+        /// (the pieces of a nine-slice, the caps and middle of a bar, tiles, two bands side by side) meet along one
+        /// line of pixels at any UI scale. With only the position floored, at a scale that isn't a whole number (a
+        /// phone's 1.93, a desktop's 1.25) each piece kept a fraction of a pixel in its size that its neighbour's
+        /// position had lost: a line of gap or of overlap between them, here and not there, by where they were.
+        /// </summary>
+        private void DrawOnPixels(SpriteBatch batch, Texture2D texture, Rectangle? from, Vector2 to, Vector2 scale, Color color)
+        {
+            DrawOnPixels(batch, texture, from, to, scale, color, _SpriteEffects);
+        }
+
+        private void DrawOnPixels(SpriteBatch batch, Texture2D texture, Rectangle? from, Vector2 to, Vector2 scale, Color color, SpriteEffects effects)
+        {
+            PixelSnap.Place(_Mtx, _Scale, to, from?.Width ?? texture.Width, from?.Height ?? texture.Height, scale,
+                out var position, out var drawScale);
+            batch.Draw(texture, position, from, color, 0.0f, new Vector2(0.0f, 0.0f), drawScale, effects, 0.0f);
         }
 
         /// <summary>
@@ -868,8 +888,7 @@ namespace FSO.Client.UI.Framework
         {
             //if (!m_IsInvalidated)
             //{
-            batch.Draw(texture, FlooredLocalPoint(to), null, _BlendColor, 0.0f,
-                        new Vector2(0.0f, 0.0f), _Scale, _SpriteEffects, 0.0f);
+            DrawOnPixels(batch, texture, null, to, Vector2.One, _BlendColor);
             //}
         }
 
@@ -885,8 +904,7 @@ namespace FSO.Client.UI.Framework
         {
             //if (!m_IsInvalidated)
             //{
-            batch.Draw(texture, FlooredLocalPoint(to), from, _BlendColor, 0.0f,
-                        new Vector2(0.0f, 0.0f), _Scale, _SpriteEffects, 0.0f);
+            DrawOnPixels(batch, texture, from, to, Vector2.One, _BlendColor);
             //}
         }
 
@@ -903,8 +921,7 @@ namespace FSO.Client.UI.Framework
         {
             //if (!m_IsInvalidated)
             //{
-            batch.Draw(texture, FlooredLocalPoint(to), from, _BlendColor, 0.0f,
-                        new Vector2(0.0f, 0.0f), _Scale * scale, _SpriteEffects, 0.0f);
+            DrawOnPixels(batch, texture, from, to, scale, _BlendColor);
             //}
         }
 
@@ -923,8 +940,7 @@ namespace FSO.Client.UI.Framework
             //if (!m_IsInvalidated)
             //{
             DPISwitch(ref texture, ref scale, ref from);
-            batch.Draw(texture, FlooredLocalPoint(to), from, new Color(_BlendColor.ToVector4() * blend.ToVector4()), 0.0f,
-                        new Vector2(0.0f, 0.0f), _Scale * scale, _SpriteEffects, 0.0f);
+            DrawOnPixels(batch, texture, from, to, scale, new Color(_BlendColor.ToVector4() * blend.ToVector4()));
             //}
         }
 
@@ -959,6 +975,11 @@ namespace FSO.Client.UI.Framework
         public void DrawLocalTexture(SpriteBatch batch, Texture2D texture, Nullable<Rectangle> from, Vector2 to, Vector2 scale, Color color, float rotation, Vector2 origin)
         {
             DPISwitch(ref texture, ref scale, ref from);
+            if (rotation == 0f && origin == Vector2.Zero)
+            {
+                DrawOnPixels(batch, texture, from, to, scale, color);
+                return;
+            }
             batch.Draw(texture, FlooredLocalPoint(to), from, color, rotation,
                         origin, _Scale * scale, _SpriteEffects, 0.0f);
         }
@@ -976,12 +997,11 @@ namespace FSO.Client.UI.Framework
             {
                 for (int y = 0; y < dest.Height; y += texture.Height)
                 {
-                    var scale = _Scale;
+                    var scale = Vector2.One;
                     var tex = texture;
                     Rectangle? from = new Rectangle(0, 0, Math.Min(texture.Width, dest.Width - x), Math.Min(texture.Height, dest.Height - y));
                     DPISwitch(ref tex, ref scale, ref from);
-                    batch.Draw(texture, FlooredLocalPoint(new Vector2(dest.X + x, dest.Y + y)), from, col, 0.0f,
-                        new Vector2(0.0f, 0.0f), scale, SpriteEffects.None, 0.0f);
+                    DrawOnPixels(batch, texture, from, new Vector2(dest.X + x, dest.Y + y), scale, col, SpriteEffects.None);
                 }
             }
             //}
@@ -1250,6 +1270,63 @@ namespace FSO.Client.UI.Framework
             _Debounces[id].Invoke(callback);
         }
 
+    }
+
+    /// <summary>
+    /// Whole screen pixels for the UI's textures: one rule for where an edge goes, used for a texture's position and
+    /// for its far edges alike (see <see cref="UIElement.FlooredLocalPoint"/> and the DrawLocalTexture methods).
+    /// </summary>
+    public static class PixelSnap
+    {
+        /// <summary>
+        /// How far under a line between pixels an edge can be and still count as on it. An edge worked out with
+        /// floats lands a hair to either side of where it should (26.99999 or 27.00001 for 14 units at a scale of
+        /// 1080/560); floored as it is, that hair decides a whole pixel.
+        /// </summary>
+        public const float Bias = 1f / 64f;
+
+        /// <summary>The pixel an edge at <paramref name="value"/> goes to.</summary>
+        public static float Floor(float value)
+        {
+            return (float)Math.Floor(value + Bias);
+        }
+
+        /// <summary>
+        /// The size in whole pixels of something from <paramref name="near"/> to <paramref name="far"/> (screen
+        /// pixels, as worked out): from the pixel its near edge goes to, to the one its far edge goes to. Something
+        /// at least half a pixel across is given one pixel, as it always was (its floored position put a pixel's
+        /// centre inside it), so a hairline doesn't come and go with where it is.
+        /// </summary>
+        public static float Extent(float near, float far)
+        {
+            var size = Floor(far) - Floor(near);
+            if (size < 1f && far - near >= 0.5f) size = 1f;
+            return size;
+        }
+
+        /// <summary>
+        /// Where a texture goes on screen: its position in whole pixels, and the scale to draw it at so that its far
+        /// edges are on whole pixels too.
+        /// </summary>
+        /// <param name="matrix">The element's matrix, from its local units to screen pixels.</param>
+        /// <param name="elementScale">That matrix's scale.</param>
+        /// <param name="to">Where the texture is drawn from, in local units.</param>
+        /// <param name="width">The width of what's drawn, in the texture's pixels.</param>
+        /// <param name="height">Its height, in the texture's pixels.</param>
+        /// <param name="scale">Local units to each of the texture's pixels.</param>
+        public static void Place(float[] matrix, Vector2 elementScale, Vector2 to, float width, float height, Vector2 scale,
+            out Vector2 position, out Vector2 drawScale)
+        {
+            var near = matrix.TransformPoint(to);
+            position = new Vector2(Floor(near.X), Floor(near.Y));
+            drawScale = elementScale * scale;
+            //(an element that's turned or mirrored keeps its size as it is: its edges don't run along the pixels)
+            if (matrix[1] == 0f && matrix[2] == 0f && matrix[0] > 0f && matrix[3] > 0f)
+            {
+                if (width > 0 && scale.X > 0) drawScale.X = Extent(near.X, near.X + width * drawScale.X) / width;
+                if (height > 0 && scale.Y > 0) drawScale.Y = Extent(near.Y, near.Y + height * drawScale.Y) / height;
+            }
+        }
     }
 
 }
