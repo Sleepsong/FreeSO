@@ -9,8 +9,13 @@ namespace FSO.Vitaboy
     /// The pixelation over a Sim that has nothing on, as the original game has it: which parts of the body are covered
     /// is up to the game's flags, and what is shown there is the Sim itself in big blocks.
     ///
-    /// It takes two steps. Before the lot is drawn, Prepare draws the covered part of the Sim to a texture with one
-    /// pixel for each block. Draw puts that over the Sim once it has been drawn.
+    /// It takes three steps. Before the lot is drawn, Prepare draws the covered part of the Sim to a texture with one
+    /// pixel for each block. While the lot is drawn, Begin comes before the Sim itself and Draw after it, which puts the
+    /// blocks over the Sim.
+    ///
+    /// The blocks are flat and a Sim is not, so no single depth will do for them: far enough forward to cover all of the
+    /// Sim, they show through a fridge the Sim stands behind. Instead the stencil buffer collects where they belong:
+    /// wherever the middle of the covered part would be seen, and wherever any of the Sim is seen.
     /// </summary>
     public class AvatarCensor : IDisposable
     {
@@ -70,10 +75,13 @@ namespace FSO.Vitaboy
 
         private RenderTarget2D Blocks;
         private readonly List<Rectangle> Parts = new List<Rectangle>(); //in blocks: what each box covers
+        private readonly List<float> PartDepths = new List<float>(); //of the middle of each
         private Point ViewSize;
         private Point Origin; //of the blocks on the screen
         private int BlockPixels;
-        private float Depth;
+        private float Depth; //of the nearest corner: for when there is no stencil buffer
+        private bool Marking; //between Begin and Draw
+        private DepthStencilState DepthBefore;
 
         /// <summary>Whether there is something to draw. Once only: the camera or the Sim may have moved by the next time.</summary>
         public bool Ready { get; private set; }
@@ -96,6 +104,7 @@ namespace FSO.Vitaboy
 
             //where each box is on the screen
             var areas = new List<Rectangle>();
+            PartDepths.Clear();
             var depth = 1f;
             var corners = new Vector3[8];
             foreach (var box in child ? ChildBoxes : AdultBoxes)
@@ -125,6 +134,8 @@ namespace FSO.Vitaboy
                 if (behind || max.X < 0 || max.Y < 0 || min.X > viewSize.X || min.Y > viewSize.Y) continue;
                 areas.Add(new Rectangle((int)Math.Floor(min.X), (int)Math.Floor(min.Y),
                     (int)Math.Ceiling(max.X) - (int)Math.Floor(min.X), (int)Math.Ceiling(max.Y) - (int)Math.Floor(min.Y)));
+                var middle = Vector4.Transform(new Vector4((box.Min + box.Max) / 2, 1), toScreen);
+                PartDepths.Add(MathHelper.Clamp(middle.Z / middle.W, 0, 1));
             }
             if (areas.Count == 0) return;
 
@@ -194,11 +205,70 @@ namespace FSO.Vitaboy
             return Math.Abs(b.Y / b.W - a.Y / a.W) * viewSize.Y / 2;
         }
 
-        /// <summary>Draws the blocks over the Sim. Whatever is in front of the Sim hides them too.</summary>
+        private static readonly BlendState NoColor = new BlendState() { ColorWriteChannels = ColorWriteChannels.None };
+
+        //where this passes, 1 goes into the stencil buffer
+        private static readonly DepthStencilState MarkMiddle = new DepthStencilState()
+        {
+            DepthBufferEnable = true,
+            DepthBufferWriteEnable = false,
+            StencilEnable = true,
+            StencilFunction = CompareFunction.Always,
+            StencilPass = StencilOperation.Replace,
+            ReferenceStencil = 1
+        };
+
+        private static readonly DepthStencilState MarkSim = new DepthStencilState()
+        {
+            DepthBufferEnable = true,
+            DepthBufferWriteEnable = true,
+            StencilEnable = true,
+            StencilFunction = CompareFunction.Always,
+            StencilPass = StencilOperation.Replace,
+            ReferenceStencil = 1
+        };
+
+        private static readonly DepthStencilState WhereMarked = new DepthStencilState()
+        {
+            DepthBufferEnable = true,
+            DepthBufferWriteEnable = true,
+            DepthBufferFunction = CompareFunction.Always,
+            StencilEnable = true,
+            StencilFunction = CompareFunction.Equal,
+            StencilPass = StencilOperation.Keep,
+            ReferenceStencil = 1
+        };
+
+        private static bool HasStencil(GraphicsDevice device)
+        {
+            var targets = device.GetRenderTargets();
+            var format = (targets.Length > 0) ? (targets[0].RenderTarget as RenderTarget2D)?.DepthStencilFormat : device.PresentationParameters.DepthStencilFormat;
+            return format == DepthFormat.Depth24Stencil8;
+        }
+
+        /// <summary>Comes right before the Sim is drawn. Leaves a depth state that the Sim has to be drawn with.</summary>
+        public void Begin(GraphicsDevice device)
+        {
+            Marking = Ready && HasStencil(device);
+            if (!Marking) return;
+            DepthBefore = device.DepthStencilState;
+            device.Clear(ClearOptions.Stencil, Color.Transparent, 1, 0);
+            DrawParts(device, NoColor, MarkMiddle);
+            device.DepthStencilState = MarkSim;
+        }
+
+        /// <summary>Draws the blocks over the Sim, right after it. Whatever is in front of the Sim hides them too.</summary>
         public void Draw(GraphicsDevice device)
         {
             if (!Ready) return;
             Ready = false;
+            if (Marking) device.DepthStencilState = DepthBefore;
+            DrawParts(device, BlendState.AlphaBlend, Marking ? WhereMarked : DepthStencilState.Default);
+            Marking = false;
+        }
+
+        private void DrawParts(GraphicsDevice device, BlendState blend, DepthStencilState depth)
+        {
             var viewport = device.Viewport;
             var scale = new Vector2(viewport.Width / (float)ViewSize.X, viewport.Height / (float)ViewSize.Y);
 
@@ -208,12 +278,12 @@ namespace FSO.Vitaboy
             var oldRaster = device.RasterizerState;
             var oldSampler = device.SamplerStates[0];
             AlphaTest.Projection = Matrix.CreateOrthographicOffCenter(0, viewport.Width, viewport.Height, 0, 0, -1);
-            Batch.Begin(SpriteSortMode.Immediate, BlendState.AlphaBlend, SamplerState.PointClamp,
-                DepthStencilState.Default, RasterizerState.CullNone, AlphaTest);
-            foreach (var part in Parts)
+            Batch.Begin(SpriteSortMode.Immediate, blend, SamplerState.PointClamp, depth, RasterizerState.CullNone, AlphaTest);
+            for (int i = 0; i < Parts.Count; i++)
             {
+                var part = Parts[i];
                 var at = new Vector2(Origin.X + part.X * BlockPixels, Origin.Y + part.Y * BlockPixels) * scale;
-                Batch.Draw(Blocks, at, part, Color.White, 0, Vector2.Zero, scale * BlockPixels, SpriteEffects.None, Depth);
+                Batch.Draw(Blocks, at, part, Color.White, 0, Vector2.Zero, scale * BlockPixels, SpriteEffects.None, Marking ? PartDepths[i] : Depth);
             }
             Batch.End();
             device.BlendState = oldBlend;

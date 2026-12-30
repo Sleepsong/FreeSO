@@ -327,6 +327,8 @@ namespace FSO.Vitaboy
         {
             if (SkelBones == null) ReloadSkeleton();
             effect.Parameters["SkelBindings"].SetValue(SkelBones);
+            var censored = Censor?.Ready == true && effect.CurrentTechnique != effect.Techniques[1];
+            if (censored) Censor.Begin(device);
 
             lock (Bindings)
             {
@@ -356,10 +358,7 @@ namespace FSO.Vitaboy
 
             }
 
-            if (Censor?.Ready == true && effect.CurrentTechnique != effect.Techniques[1])
-            {
-                Censor.Draw(device);
-            }
+            if (censored) Censor.Draw(device);
 
             //skip drawing shadows if we're drawing id
             if (LightPositions == null || effect.CurrentTechnique == effect.Techniques[1]) return;
