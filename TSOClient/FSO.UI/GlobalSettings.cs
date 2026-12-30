@@ -122,6 +122,8 @@ namespace FSO.Client
             { "ArchiveClientGUID", "" },
             { "TS1FreeWill", "true" },
             { "CoopNamesOverSims", "false" },
+            { "ShowFPS", "false" },
+            { "ShowPing", "false" },
         };
 
         public override Dictionary<string, string> DefaultValues
@@ -199,6 +201,8 @@ namespace FSO.Client
         public string ArchiveClientGUID { get; set; }
 
         public bool TS1FreeWill { get; set; }
+        public bool ShowFPS { get; set; } //Simitone: frames per second, in the corner of the screen
+        public bool ShowPing { get; set; } //Simitone co-op: how long the other players' games take to answer, in the same place
         public bool CoopNamesOverSims { get; set; } //Simitone co-op: the other players' names over the Sims they play
 
         public static int TARGET_COMPAT_STATE = 2;
