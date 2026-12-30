@@ -104,6 +104,15 @@ namespace FSO.LotView
                     if (avatar.Level <= state.Level) avatar.DrawHeadline3D(gd, state);
                 }
             }
+
+            //an object's balloon, or the flies around bad food. In 2D the object draws its own.
+            if (state.CameraMode != CameraRenderMode._2D && Blueprint.HeadlineObjects.Count > 0)
+            {
+                foreach (var obj in Blueprint.HeadlineObjects.OfType<ObjectComponent>())
+                {
+                    if (obj.Level <= state.Level && obj.HeadlineVisible(state)) obj.DrawHeadline3D(gd, state);
+                }
+            }
         }
 
         public void Draw(GraphicsDevice gd, WorldState state)

@@ -521,6 +521,12 @@ namespace FSO.LotView.Components
             }
         }
 
+        /// <summary>Whether its balloon should be drawn: under the same conditions as the object itself.</summary>
+        public bool HeadlineVisible(WorldState world)
+        {
+            return Visible && !CutawayHidden && (world.DrawOOB || Position.X >= -2043 || Position.Y >= -2043);
+        }
+
         public override float GetHeadlineScale()
         {
             return 0.5f;
