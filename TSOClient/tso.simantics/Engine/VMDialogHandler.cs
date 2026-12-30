@@ -41,7 +41,45 @@ namespace FSO.SimAntics.Engine
                 Cancel = (operand.CancelStringID == 0) ? null : ParseDialogString(context, source.GetString(operand.CancelStringID - 1), source),
                 DialogID = (context.CodeOwner.GUID << 32) | ((ulong)context.Routine.ID << 16) | context.InstructionPointer
             };
+            if (context.VM.TS1) info.JobSim = JobSim(context, message);
             context.VM.SignalDialog(info);
+        }
+
+        /// <summary>
+        /// The game has nothing to mark news of a job with, so this goes by which of its scripts it comes from.
+        /// (Not by the text, which is in the player's language.)
+        /// </summary>
+        private static VMAvatar JobSim(VMStackFrame context, string message)
+        {
+            var file = System.IO.Path.GetFileNameWithoutExtension((context.ScopeResource as Content.GameObjectResource)?.Name ?? "").ToLowerInvariant();
+            var script = (context.Routine?.Chunk?.ChunkLabel ?? "").ToLowerInvariant();
+            var aboutStackObject = message?.Contains("$Object") == true;
+            bool job;
+            switch (file)
+            {
+                case "carportal": //the car pool, pay, promotions and chance cards. The school bus is not a job
+                    job = script.StartsWith("chance cards") || script.StartsWith("get paid") || (script.StartsWith("process") && aboutStackObject);
+                    break;
+                case "phonecall": //missed work and fired
+                    job = true;
+                    break;
+                case "computers":
+                case "newspaper":
+                case "tabloid":
+                    job = script.Contains("job") || script.Contains("offer") || script.Contains("agent");
+                    break;
+                case "controllerstudiolot":
+                case "phonepluginstudiolots":
+                case "mailbox":
+                    job = script.Contains("promotion") || script.Contains("demotion");
+                    break;
+                default:
+                    job = false;
+                    break;
+            }
+            if (!job) return null;
+            var subject = context.StackObject as VMAvatar;
+            return (aboutStackObject && subject != null) ? subject : (context.Caller as VMAvatar) ?? subject;
         }
 
         private static bool CommandSubstrValid(string command)

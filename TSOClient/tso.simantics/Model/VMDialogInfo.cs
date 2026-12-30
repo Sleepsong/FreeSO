@@ -13,6 +13,9 @@ namespace FSO.SimAntics.Model
         public string IconName;
         public string Title;
 
+        /// <summary>In TS1, the Sim whose job this is about, for news of someone's work. Null for anything else.</summary>
+        public VMAvatar JobSim;
+
         public string Yes;
         public string No;
         public string Cancel;
