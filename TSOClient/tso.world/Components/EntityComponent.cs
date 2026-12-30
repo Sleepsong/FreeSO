@@ -201,6 +201,12 @@ namespace FSO.LotView.Components
             return 1f;
         }
 
+        /// <summary>In 3D, how much nearer the camera than its position to draw the headline.</summary>
+        public virtual float GetHeadlinePull()
+        {
+            return 0f;
+        }
+
         public void DrawHeadline3D(GraphicsDevice device, WorldState world)
         {
             if (Headline == null || Headline.IsDisposed) return;
@@ -217,6 +223,12 @@ namespace FSO.LotView.Components
             var tHead1 = GetHeadlinePos();
             var hScale = GetHeadlineScale();
             var newWorld = Matrix.CreateScale(hScale*Headline.Width / 64f, hScale*Headline.Height / -64f, 1) * Matrix.Invert(Matrix.CreateFromQuaternion(rotation)) * Matrix.CreateTranslation(new Vector3(tHead1.X * 3, 1.6f + tHead1.Z * 3, tHead1.Y * 3)) * this.World;
+            var pull = GetHeadlinePull();
+            if (pull != 0)
+            {
+                var toCamera = Matrix.Invert(world.View).Translation - newWorld.Translation;
+                if (toCamera.LengthSquared() > pull * pull * 4) newWorld *= Matrix.CreateTranslation(Vector3.Normalize(toCamera) * pull);
+            }
 
             effect.DiffuseColor = Color.White.ToVector3();
             effect.World = newWorld;

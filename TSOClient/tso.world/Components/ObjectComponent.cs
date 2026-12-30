@@ -529,12 +529,17 @@ namespace FSO.LotView.Components
 
         public override float GetHeadlineScale()
         {
-            return 0.5f;
+            return 1f; //about the size it has in 2D, or flies are too small to see
         }
 
         public override Vector3 GetHeadlinePos()
         {
-            return new Vector3(0, 0, -0.33f);
+            return new Vector3(0.5f, 0.5f, -0.33f); //the middle of the tile
+        }
+
+        public override float GetHeadlinePull()
+        {
+            return 1.25f; //in front of the object rather than inside it
         }
 
         public override Vector3 GetLookTarget()
