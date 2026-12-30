@@ -21,7 +21,9 @@ namespace FSO.SimAntics.Primitives
             //make the character iff, save it, and return their new neighbour id.
 
             var operand = (VMTS1MakeNewCharacterOperand)args;
-            var guid = SimitoneNeighbourGenerator.GenerateGUID(new uint[0]);
+            //everybody playing has to end up with the same character, so all that is random comes from the VM
+            Func<int, int> random = max => (int)context.VM.Context.NextRandom((ulong)max);
+            var guid = SimitoneNeighbourGenerator.GenerateGUID(new uint[0], random);
 
             //get
             var color = context.Locals[operand.ColorLocal];
@@ -30,6 +32,16 @@ namespace FSO.SimAntics.Primitives
 
 
             SimTemplateCreateInfo info;
+
+            if (operand.AvatarType == 0 && age == -1)
+            {
+                //a copy of a Sim, such as the clone the chemistry set's green potion makes.
+                //the first local is the ID of the Sim to copy, instead of a skin colour.
+                var original = context.VM.GetObjectById(color) as VMAvatar;
+                if (original == null) return VMPrimitiveExitCode.GOTO_FALSE;
+                context.StackObjectID = SimitoneNeighbourGenerator.CreateNeighbor(guid, new SimTemplateCreateInfo(original), random).NeighbourID;
+                return VMPrimitiveExitCode.GOTO_TRUE;
+            }
 
             if (operand.AvatarType == 0)
             {
@@ -118,7 +130,7 @@ namespace FSO.SimAntics.Primitives
             for (int i = 0; i < 5; i++)
                 info.PersonalityPoints[i] = 500; //todo: randomize
 
-            var n = SimitoneNeighbourGenerator.CreateNeighbor(guid, info);
+            var n = SimitoneNeighbourGenerator.CreateNeighbor(guid, info, random);
 
             context.StackObjectID = n.NeighbourID;
             return VMPrimitiveExitCode.GOTO_TRUE;

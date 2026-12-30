@@ -1,4 +1,5 @@
 ﻿using FSO.Files.Formats.IFF.Chunks;
+using FSO.SimAntics.Model;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -54,13 +55,16 @@ namespace FSO.SimAntics.Utils
             ctss.SetString(1, info.Bio);
             tempObj.OBJ.CatalogStringsID = 2000;
 
+            //the template is shared by everyone made from it, so it gets its own strings back afterwards
             var bodyStrings = tempObj.Resource.Get<STR>(200);
+            var original = info.BodyStringReplace.Keys.ToDictionary(x => x, x => bodyStrings.GetString(x) ?? "");
             foreach (var item in info.BodyStringReplace)
             {
                 bodyStrings.SetString(item.Key, item.Value);
             }
 
             neigh.SaveNewNeighbour(tempObj);
+            foreach (var item in original) bodyStrings.SetString(item.Key, item.Value);
             bodyStrings.SetString(1, "");
             bodyStrings.SetString(2, "");
         }
@@ -80,10 +84,14 @@ namespace FSO.SimAntics.Utils
             return fami;
         }
 
-        public static Neighbour CreateNeighbor(uint guid, SimTemplateCreateInfo info)
+        /// <param name="random">
+        /// Gives a random number below the one it is passed. Characters made while a lot is running have to use the
+        /// VM's, so that everybody playing gets the same one.
+        /// </param>
+        public static Neighbour CreateNeighbor(uint guid, SimTemplateCreateInfo info, Func<int, int> random = null)
         {
             PrepareTemplatePerson(guid, info);
-            return AddNeighbor(guid, 9, info.MakePersonData());
+            return AddNeighbor(guid, 9, info.MakePersonData(random));
         }
 
         public static FAMI CreateFamily(string name, int count)
@@ -135,17 +143,17 @@ namespace FSO.SimAntics.Utils
             return newFam;
         }
 
-        public static uint GenerateGUID(uint[] avoid)
+        public static uint GenerateGUID(uint[] avoid, Func<int, int> random = null)
         {
             var objProvider = Content.Content.Get().WorldObjects;
             lock (objProvider.Entries)
             {
-                var rand = new Random();
-                var guid = (uint)rand.Next();
+                random ??= new Random().Next;
+                var guid = (uint)random(int.MaxValue);
                 //doesnt cover entire uint space, but not really a problem right now.
                 while (objProvider.Entries.ContainsKey(guid) || avoid.Contains(guid))
                 {
-                    guid = (uint)rand.Next();
+                    guid = (uint)random(int.MaxValue);
                     //todo: if you get really unlucky, you can get stuck here forever. I mean really unlucky...
                 }
                 return guid;
@@ -189,6 +197,8 @@ namespace FSO.SimAntics.Utils
         public short FamilyID;
         public short[] PersonalityPoints = new short[5];
         public uint? CustomGUID;
+        /// <summary>For a copy of an existing Sim: that Sim's data, used as it is instead of making some up.</summary>
+        public short[] CopiedPersonData;
 
         public Dictionary<int, string> BodyStringReplace;
 
@@ -231,6 +241,19 @@ namespace FSO.SimAntics.Utils
             }
         }
 
+        /// <summary>A copy of an existing Sim: looks, clothes, name, personality, skills and all.</summary>
+        public SimTemplateCreateInfo(VMAvatar sim)
+        {
+            BodyStringReplace = new Dictionary<int, string>();
+            var strings = sim.Object.Resource.Get<STR>(sim.Object.OBJ.BodyStringID);
+            for (int i = 0; i < (strings?.Length ?? 0); i++) BodyStringReplace[i] = strings.GetString(i) ?? "";
+
+            Name = sim.Name;
+            Bio = sim.Object.Resource.Get<CTSS>(sim.Object.OBJ.CatalogStringsID)?.GetString(1) ?? "";
+            CopiedPersonData = new short[88];
+            for (int i = 0; i < CopiedPersonData.Length; i++) CopiedPersonData[i] = sim.GetPersonData((VMPersonDataVariable)i);
+        }
+
         public SimTemplateCreateInfo(string petType, bool gender)
         {
             //kat/dog. 
@@ -246,10 +269,11 @@ namespace FSO.SimAntics.Utils
             SkinTone = 0;
         }
 
-        public short[] MakePersonData()
+        public short[] MakePersonData(Func<int, int> random = null)
         {
+            if (CopiedPersonData != null) return CopiedPersonData;
             var pd = new short[88];
-            var rand = new Random();
+            random ??= new Random().Next;
 
             pd[2] = PersonalityPoints[0];
             pd[3] = PersonalityPoints[1];
@@ -257,8 +281,8 @@ namespace FSO.SimAntics.Utils
             pd[6] = PersonalityPoints[3];
             pd[7] = PersonalityPoints[4];
 
-            pd[13] = (short)(500+rand.Next(5)*100);
-            pd[14] = (short)(500 + rand.Next(5) * 100);
+            pd[13] = (short)(500 + random(5) * 100);
+            pd[14] = (short)(500 + random(5) * 100);
 
             pd[16] = 600;
 
@@ -273,7 +297,7 @@ namespace FSO.SimAntics.Utils
             //hi otherwise
             for (int i=46; i<56; i++)
             {
-                var pers = rand.Next(10);
+                var pers = random(10);
 
                 int nindex;
                 if (pers == 0)
