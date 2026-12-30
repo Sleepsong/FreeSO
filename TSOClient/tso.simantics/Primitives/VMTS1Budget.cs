@@ -17,7 +17,9 @@ namespace FSO.SimAntics.Primitives
 
             var oldBudget = context.VM.TS1State.CurrentFamily?.Budget ?? 0;
             var newBudget = oldBudget - amount;
-            if (oldBudget < 0) return VMPrimitiveExitCode.GOTO_FALSE;
+            //only refuse to spend what the family doesn't have. Money coming in is always taken: a family in debt couldn't be
+            //paid, so its Sims worked for nothing until something else brought it back to 0.
+            if (amount > 0 && newBudget < 0) return VMPrimitiveExitCode.GOTO_FALSE;
             if ((operand.Flags & VMTransferFundsFlags.JustTest) == 0 && context.VM.TS1State.CurrentFamily != null) context.VM.TS1State.CurrentFamily.Budget = newBudget;
             return VMPrimitiveExitCode.GOTO_TRUE;
 

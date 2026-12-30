@@ -67,7 +67,8 @@ namespace FSO.SimAntics.Engine.TSOTransaction
             {
                 //todo: make this get the appropriate family
                 //if multiple families are playable in the same lot
-                return (uint?)vm.TS1State.CurrentFamily?.Budget ?? uint.MaxValue;
+                //in debt is no money, not (as an unsigned number) four billion
+                return vm.TS1State.CurrentFamily == null ? uint.MaxValue : (uint)Math.Max(0, vm.TS1State.CurrentFamily.Budget);
             }
             return uint.MaxValue; //maxis has infinite money
         }
@@ -80,7 +81,7 @@ namespace FSO.SimAntics.Engine.TSOTransaction
                 //if multiple families are playable in the same lot
                 if (vm.TS1State.CurrentFamily != null)
                 {
-                    if (vm.TS1State.CurrentFamily.Budget + delta < 0) return false;
+                    if (delta < 0 && vm.TS1State.CurrentFamily.Budget + delta < 0) return false;
                     vm.TS1State.CurrentFamily.Budget += delta;
                 }
                 return true;
@@ -96,7 +97,7 @@ namespace FSO.SimAntics.Engine.TSOTransaction
                 //if multiple families are playable in the same lot
                 if (vm.TS1State.CurrentFamily != null)
                 {
-                    if (vm.TS1State.CurrentFamily.Budget + delta < 0) return false;
+                    if (delta < 0 && vm.TS1State.CurrentFamily.Budget + delta < 0) return false;
                 }
                 return true;
             }
