@@ -15,6 +15,7 @@ namespace FSO.LotView.Components
             }
             set
             {
+                if (blueprint == null) return; //not in the world, so there is nowhere to show it
                 if (_Headline != value)
                 {
                     _Headline = value;
