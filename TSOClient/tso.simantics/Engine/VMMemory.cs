@@ -671,6 +671,21 @@ namespace FSO.SimAntics.Engine.Utils
         /// <param name="scope"></param>
         /// <param name="id"></param>
         /// <returns></returns>
+        /// <summary>
+        /// The object's own animation names: the table its definition names for adults, the next one for children. Many
+        /// TS1 people name table 128 and don't have it, meaning the usual 129 (adult) and 130 (child). The table after a
+        /// missing 128 is the adults', so a child has to skip it too: the paper girl's "pull out newspaper" was read from
+        /// it, where the same entry is a dog's bark.
+        /// </summary>
+        private static STR GetObjectAnimTable(FSO.Content.GameObject obj, bool child)
+        {
+            STR animTable = null;
+            var id = obj.OBJ.AnimationTableID;
+            if (!child || id != 128 || obj.Resource.Get<STR>(id) != null)
+                animTable = obj.Resource.Get<STR>((ushort)(id + (child ? 1 : 0)));
+            return animTable ?? obj.Resource.Get<STR>((ushort)(child ? 130 : 129));
+        }
+
         public static Animation GetAnimation(VMStackFrame context, VMAnimationScope scope, ushort id){
 
             STR animTable = null;
@@ -680,9 +695,7 @@ namespace FSO.SimAntics.Engine.Utils
             switch (scope){
                 case VMAnimationScope.Object:
                     var obj = context.CodeOwner;
-                    var anitableID = (ushort)(obj.OBJ.AnimationTableID + (child ? 1 : 0));
-                    animTable = obj.Resource.Get<STR>(anitableID);
-                    if (animTable == null) animTable = obj.Resource.Get<STR>((ushort)(child ? 130 : 129));
+                    animTable = GetObjectAnimTable(obj, child);
                     break;
                 case VMAnimationScope.Misc:
                     animTable = context.Global.Resource.Get<STR>((ushort)(child ? 157 : 156));
@@ -695,9 +708,7 @@ namespace FSO.SimAntics.Engine.Utils
                     break;
                 case VMAnimationScope.StackObject:
                     var obj2 = context.StackObject.Object;
-                    var anitableID2 = (ushort)(obj2.OBJ.AnimationTableID + (child ? 1 : 0));
-                    animTable = obj2.Resource.Get<STR>(anitableID2);
-                    if (animTable == null) animTable = obj2.Resource.Get<STR>((ushort)(child ? 130 : 129));
+                    animTable = GetObjectAnimTable(obj2, child);
                     break;
             }
 
