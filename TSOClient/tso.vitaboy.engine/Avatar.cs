@@ -579,10 +579,34 @@ namespace FSO.Vitaboy
                 censorHeight
             );
 
-            _censorSpriteBatch.Begin(SpriteSortMode.Immediate, BlendState.AlphaBlend,
-                SamplerState.PointClamp, DepthStencilState.None, RasterizerState.CullNone);
-            _censorSpriteBatch.Draw(mosaicTexture, destRect, Color.White);
+            //in 3D, whatever is between the camera and the Sim hides the mosaic too. It's placed at the Sim's near side, as
+            //the Sim's own body would hide it otherwise.
+            var depth = 0f;
+            if (isPerspective)
+            {
+                var camera = Matrix.Invert(viewMatrix).Translation;
+                var toCamera = camera - pelvisWorld;
+                if (toCamera.LengthSquared() > 4f)
+                {
+                    toCamera.Normalize();
+                    depth = MathHelper.Clamp(viewport.Project(pelvisWorld + toCamera * 1.25f, projMatrix, viewMatrix, Matrix.Identity).Z, 0, 1);
+                }
+            }
+
+            //the sprite batch leaves its own render states behind. Without depth testing, everyone drawn after a censored
+            //Sim was drawn through the furniture in front of them.
+            var oldBlend = device.BlendState;
+            var oldDepth = device.DepthStencilState;
+            var oldRaster = device.RasterizerState;
+            var oldSampler = device.SamplerStates[0];
+            _censorSpriteBatch.Begin(SpriteSortMode.Immediate, BlendState.AlphaBlend, SamplerState.PointClamp,
+                isPerspective ? DepthStencilState.DepthRead : DepthStencilState.None, RasterizerState.CullNone);
+            _censorSpriteBatch.Draw(mosaicTexture, destRect, null, Color.White, 0f, Vector2.Zero, SpriteEffects.None, depth);
             _censorSpriteBatch.End();
+            device.BlendState = oldBlend;
+            device.DepthStencilState = oldDepth;
+            device.RasterizerState = oldRaster;
+            device.SamplerStates[0] = oldSampler;
         }
 
         public void DrawHeadObject(GraphicsDevice device, Effect effect)
