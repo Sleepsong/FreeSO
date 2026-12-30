@@ -48,6 +48,9 @@ namespace FSO.SimAntics.Engine.Primitives
             if (operand.PushTailContinuation) action.Flags |= TTABFlags.FSOPushTail;
             if (operand.PushHeadContinuation) action.Flags |= TTABFlags.FSOPushHead;
 
+            //what a player picks on a Sim's menu often only queues the real thing
+            if (context.ActionTree && context.StackObject == context.Caller) action.Flags |= (context.Thread.ActiveAction?.Flags ?? 0) & TTABFlags.FSOUserStarted;
+
             context.StackObject.Thread.EnqueueAction(action);
             if (context.StackObject is VMAvatar && context.Caller is VMAvatar && context.StackObject != context.Caller)
             {

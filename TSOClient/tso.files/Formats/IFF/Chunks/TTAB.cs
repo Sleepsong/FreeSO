@@ -417,7 +417,8 @@ namespace FSO.Files.Formats.IFF.Chunks
         FSOPushTail = 1<<30,
         FSOPushHead = 1<<29,
         FSOSkipPermissions = 1<<28,
-        FSODirectControl = 1<<27
+        FSODirectControl = 1<<27,
+        FSOUserStarted = 1<<26 //set on what a player had their Sim do, and on what that has the Sim do next
     }
 
     public enum TSOFlags

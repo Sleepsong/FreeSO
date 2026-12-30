@@ -122,6 +122,7 @@ namespace FSO.Client
             { "ArchiveClientGUID", "" },
             { "TS1FreeWill", "true" },
             { "CoopNamesOverSims", "false" },
+            { "CoopReactions", "false" },
             { "ShowFPS", "false" },
             { "ShowPing", "false" },
         };
@@ -203,6 +204,7 @@ namespace FSO.Client
         public bool TS1FreeWill { get; set; }
         public bool ShowFPS { get; set; } //Simitone: frames per second, in the corner of the screen
         public bool ShowPing { get; set; } //Simitone co-op: how long the other players' games take to answer, in the same place
+        public bool CoopReactions { get; set; } //Simitone co-op: players choose how their Sim takes what another player's Sim does
         public bool CoopNamesOverSims { get; set; } //Simitone co-op: the other players' names over the Sims they play
 
         public static int TARGET_COMPAT_STATE = 2;

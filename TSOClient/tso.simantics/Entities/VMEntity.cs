@@ -1120,7 +1120,9 @@ namespace FSO.SimAntics
         public void PushUserInteraction(int interaction, VMEntity caller, VMContext context, bool global, short[] args)
         {
             var action = GetAction(interaction, caller, context, global, args);
-            if (action != null) caller.Thread.EnqueueAction(action);
+            if (action == null) return;
+            action.Flags |= TTABFlags.FSOUserStarted;
+            caller.Thread.EnqueueAction(action);
         }
 
         private VMPlacementError IndividualUserMovable(VMContext context, bool deleting)
