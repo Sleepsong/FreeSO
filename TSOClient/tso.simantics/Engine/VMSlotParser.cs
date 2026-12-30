@@ -241,7 +241,9 @@ namespace FSO.SimAntics.Engine
                 switch (Slot.Facing)
                 {
                     case SLOTFacing.FaceTowardsObject:
-                        facingDir = (float)GetDirectionTo(pos, objP); break;
+                        //standing right on it there is no direction to it. Then it's the way the object itself faces: that's
+                        //how the players at a foosball table turn to it, from the hidden tiles they stand on.
+                        facingDir = (pos == objP) ? obj.RadianDirection : (float)GetDirectionTo(pos, objP); break;
                     case SLOTFacing.FaceAwayFromObject:
                         facingDir = (float)GetDirectionTo(objP, pos); break;
                     case SLOTFacing.FaceAnywhere:
