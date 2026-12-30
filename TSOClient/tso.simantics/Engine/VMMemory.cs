@@ -349,7 +349,7 @@ namespace FSO.SimAntics.Engine.Utils
                 case 8: //has baby
                     return 0;
                 case 9: //family friend count
-                    return (short)(fami?.FamilyFriends ?? 0);
+                    return (short)Content.Content.Get().Neighborhood.CountFamilyFriends(fami);
             }
 
             throw new VMSimanticsException("Neighbor data out of bounds.", context);

@@ -236,6 +236,27 @@ namespace FSO.Content.TS1
             return result;
         }
 
+        /// <summary>
+        /// How many people outside a family are friends with somebody in it: both think well (50 or more) of the other.
+        /// Promotions ask for this. The number in the family's own record is only as it was when the original game last saved.
+        /// </summary>
+        public int CountFamilyFriends(FAMI family)
+        {
+            if (family?.FamilyGUIDs == null) return 0;
+            var members = new HashSet<short>(family.FamilyGUIDs.Select(x => GetNeighborIDForGUID(x)).Where(x => x != null).Select(x => x.Value));
+            var friends = new HashSet<int>();
+            foreach (var id in members)
+            {
+                foreach (var relation in GetNeighborByID(id)?.Relationships ?? new Dictionary<int, List<short>>())
+                {
+                    if (relation.Value.Count == 0 || relation.Value[0] < 50 || members.Contains((short)relation.Key)) continue;
+                    var back = GetNeighborByID((short)relation.Key)?.Relationships;
+                    if (back != null && back.TryGetValue(id, out var theirs) && theirs.Count > 0 && theirs[0] >= 50) friends.Add(relation.Key);
+                }
+            }
+            return friends.Count;
+        }
+
         public FAMI GetFamilyForHouse(short ID)
         {
             FAMI result = null;

@@ -285,7 +285,15 @@ namespace FSO.SimAntics.Engine
                                     var level = VMMemory.GetBigVariable(context, Scopes.VMVariableScope.Local, values[1]);
                                     var jobStr = Content.Content.Get().Jobs.JobStrings(
                                         (short)VMMemory.GetBigVariable(context, Scopes.VMVariableScope.Local, values[0]));
-                                    if (jobStr != null) output.Append(jobStr.GetString(level*3+((cmdString=="JobDesc:")?3:4)));
+                                    //each career has its name, its first offer and a blank, then a name and a description for each of
+                                    //its 10 jobs, then those names that are different for women
+                                    if (jobStr == null) break;
+                                    if (cmdString == "JobDesc:") output.Append(jobStr.GetString(level * 2 + 4));
+                                    else
+                                    {
+                                        var womans = ((context.Caller as VMAvatar)?.GetPersonData(VMPersonDataVariable.Gender) > 0) ? jobStr.GetString(level + 23) : null;
+                                        output.Append(string.IsNullOrWhiteSpace(womans) ? jobStr.GetString(level * 2 + 3) : womans);
+                                    }
                                     break;
                                 case "Param:":
                                     output.Append(VMMemory.GetBigVariable(context, Scopes.VMVariableScope.Parameters, values[0]).ToString()); break;
