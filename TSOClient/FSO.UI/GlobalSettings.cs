@@ -121,6 +121,7 @@ namespace FSO.Client
             { "ArchiveServerGUID", "" },
             { "ArchiveClientGUID", "" },
             { "TS1FreeWill", "true" },
+            { "CoopNamesOverSims", "false" },
         };
 
         public override Dictionary<string, string> DefaultValues
@@ -198,6 +199,7 @@ namespace FSO.Client
         public string ArchiveClientGUID { get; set; }
 
         public bool TS1FreeWill { get; set; }
+        public bool CoopNamesOverSims { get; set; } //Simitone co-op: the other players' names over the Sims they play
 
         public static int TARGET_COMPAT_STATE = 2;
     }
