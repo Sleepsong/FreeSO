@@ -22,6 +22,17 @@ namespace FSO.LotView.Model
         public short WeatherData;
         private short LastWeatherData = 0;
 
+        /// <summary>
+        /// The day (counted from any fixed one) and hour on the lot. Once set, automatic weather follows these and the seed
+        /// rather than the real time, so that it moves with the game and is the same for everyone with the same three.
+        /// </summary>
+        public int? SimDay;
+        public float SimHour;
+        public int SimSeed;
+
+        private const double ShowerChance = 0.4; //per day, before leaving out those that follow another
+        private const float ShowerRamp = 0.5f; //hours to start or stop
+
         public bool IsManual => (WeatherData & (1 << 8)) > 0;
         public WeatherType WeatherType => (WeatherType)((WeatherData >> 9) & 3);
         public bool IsThunder => (WeatherData & (1 << 11)) > 0;
@@ -109,6 +120,18 @@ namespace FSO.LotView.Model
                         break;
                 }
             }
+            else if (SimDay != null)
+            {
+                var intensity = FinaleUtils.IsFinale() ? 0 : GetShowerIntensity(SimSeed, SimDay.Value, SimHour);
+                if (LastI == intensity && WeatherData == LastWeatherData && (Current?.Time ?? 0) < 100 && enabled == LastEnabled) return;
+                LastI = intensity;
+                LastWeatherData = WeatherData;
+                LastEnabled = enabled;
+
+                WeatherIntensity = intensity;
+                Darken = intensity;
+                ptype = ParticleType.RAIN;
+            }
             else
             {
                 if (LastI == i && LastHour == now.Hour && (Current?.Time ?? 0) < 100 && enabled == LastEnabled) return;
@@ -164,6 +187,32 @@ namespace FSO.LotView.Model
 
         public void SetWeather(short data) {
             WeatherData = data;
+        }
+
+        /// <summary>
+        /// Some days have a single shower, over before midnight.
+        /// </summary>
+        public static float GetShowerIntensity(int seed, int day, float hour)
+        {
+            //never two days in a row
+            if (ShowerRandom(seed, day - 1).NextDouble() < ShowerChance) return 0;
+            var rand = ShowerRandom(seed, day);
+            if (rand.NextDouble() >= ShowerChance) return 0;
+            var start = rand.Next(6, 20);
+            var end = start + rand.Next(2, 5);
+            var strength = (rand.Next(4) == 0) ? 1f : 0.25f;
+
+            var into = Math.Min(hour - start, end - hour) / ShowerRamp;
+            if (into <= 0) return 0;
+            return strength * (float)Math.Ceiling(Math.Min(1f, into) * 5) / 5; //in steps: each change makes new raindrops
+        }
+
+        private static Random ShowerRandom(int seed, int day)
+        {
+            //seeds in a row give Random similar numbers, which would put the showers next to each other
+            var mix = unchecked((uint)(seed * 7919 + day) * 0x9E3779B1u);
+            mix = unchecked((mix ^ (mix >> 15)) * 0x85EBCA6Bu);
+            return new Random((int)((mix ^ (mix >> 13)) & 0x7FFFFFFF));
         }
 
         private int GetAutoWeatherIntensity(DateTime time)
