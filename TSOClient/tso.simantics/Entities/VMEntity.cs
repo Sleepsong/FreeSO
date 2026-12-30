@@ -1005,6 +1005,21 @@ namespace FSO.SimAntics
 
         public List<VMPieMenuInteraction> GetPieMenu(VM vm, VMEntity caller, bool includeHidden, bool includeGlobal)
         {
+            //this runs for one player only, when they open a menu or just point at something. Some of the checks draw a
+            //random number, after which that player's game would no longer have the same ones as everybody else's.
+            var seed = vm.Context.RandomSeed;
+            try
+            {
+                return BuildPieMenu(vm, caller, includeHidden, includeGlobal);
+            }
+            finally
+            {
+                vm.Context.RandomSeed = seed;
+            }
+        }
+
+        private List<VMPieMenuInteraction> BuildPieMenu(VM vm, VMEntity caller, bool includeHidden, bool includeGlobal)
+        {
             var pie = new List<VMPieMenuInteraction>();
             if (TreeTable == null) return pie;
 
