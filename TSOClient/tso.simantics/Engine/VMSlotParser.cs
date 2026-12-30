@@ -216,7 +216,10 @@ namespace FSO.SimAntics.Engine
                 score -= LotTilePos.Distance(tpos, caller.Position) / 3.0;
             }
 
-            if (Slot.SnapTargetSlot < 0 && context.Architecture.RaycastWall(new Point((int)pos.X, (int)pos.Y), new Point(obj.Position.TileX, obj.Position.TileY), level))
+            //something that moves itself in small steps and does not care about rooms, such as flies, gets past walls. Those that
+            //ended up on the other side of one from their dirty toilet would otherwise hang there until it is cleaned.
+            var pastWalls = obj == caller && obj is VMGameObject && (Flags & SLOTFlags.IgnoreRooms) > 0;
+            if (Slot.SnapTargetSlot < 0 && !pastWalls && context.Architecture.RaycastWall(new Point((int)pos.X, (int)pos.Y), new Point(obj.Position.TileX, obj.Position.TileY), level))
             {
                 SetFail(VMRouteFailCode.WallInWay, null);
                 return;
