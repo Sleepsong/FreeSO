@@ -206,6 +206,13 @@ namespace FSO.SimAntics.Engine
             {
                 var item = Queue[ActiveQueueBlock+1];
                 if (item.Priority <= priorityCompare) return false;
+                if (item.Callee == null || item.Callee.Dead)
+                {
+                    //what it was to be done with has been deleted since. Not even the check for it can run without it.
+                    Queue.RemoveAt(ActiveQueueBlock + 1);
+                    QueueDirty = true;
+                    continue;
+                }
                 if (item.NotifyIdle) Entity.SetFlag(VMEntityFlags.InteractionCanceled, item.NotifyIdle);
                 if (IsCheck || ((item.Mode != VMQueueMode.ParentIdle || !Entity.GetFlag(VMEntityFlags.InteractionCanceled)) && CheckAction(item) != null))
                 {
@@ -330,7 +337,7 @@ namespace FSO.SimAntics.Engine
                         Entity.ExecuteEntryPoint(1, Context, false);
                         if (Stack.Count == 0) return;
                     }
-                    if ((!Stack.LastOrDefault().ActionTree) || (!Queue[0].Callee.Dead)) //main or our target is not dead
+                    if ((!Stack.LastOrDefault().ActionTree) || (Queue.Count > 0 && Queue[0].Callee?.Dead == false)) //main or our target is not dead
                     {
 #if IDE_COMPAT
                         if (ThreadBreak == VMThreadBreakMode.ReturnTrue)

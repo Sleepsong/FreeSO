@@ -751,13 +751,22 @@ namespace FSO.SimAntics.Engine.Utils
                     }
                     return null;
                 case VMSlotScope.Literal:
-                    if (data >= context.StackObject.Slots.Slots[3].Count) return null;
-                    return context.StackObject.Slots.Slots[3][data];
+                    return GetRoutingSlot(context.StackObject, data);
                 case VMSlotScope.StackVariable:
-                    if (context.Args[data] >= context.StackObject.Slots.Slots[3].Count) return null;
-                    return context.StackObject.Slots.Slots[3][context.Args[data]];
+                    return GetRoutingSlot(context.StackObject, context.Args[data]);
             }
             return null;
+        }
+
+        /// <summary>
+        /// One of an object's own routing slots. Null if it has no such slot, or if the object is gone: somebody can
+        /// delete a bed while a Sim is still on the way to it. The primitives that use slots fail when given null.
+        /// </summary>
+        private static SLOTItem GetRoutingSlot(VMEntity obj, int index)
+        {
+            List<SLOTItem> slots = null;
+            obj?.Slots?.Slots.TryGetValue(3, out slots);
+            return (slots == null || index < 0 || index >= slots.Count) ? null : slots[index];
         }
 
         public static short GetTreeAd(VMStackFrame context, int type, ushort data)
