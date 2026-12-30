@@ -98,6 +98,14 @@ namespace FSO.Content
                             + " (looked for in MeshReplace); the object keeps its own look.");
                         result = null;
                     }
+                    //nor is a mesh with parts but not a single triangle meant to be there (one meant to be empty has no
+                    //parts): Bills in the popular remesh pack are like this, and lay around the house invisible.
+                    else if (result != null && AssetStreaming.LoadingType == AssetStreamingMode.None
+                        && result.Geoms.Any(x => x.Count > 0) && result.Geoms.All(x => x.Values.All(y => y.PrimCount == 0)))
+                    {
+                        Note?.Invoke(name + " has nothing in it to draw; the object keeps its own look.");
+                        result = null;
+                    }
                 }
 
                 if (result == null)
