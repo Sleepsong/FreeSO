@@ -728,6 +728,13 @@ namespace FSO.SimAntics
             }
         }
 
+        private void ShowCensorship(short flags)
+        {
+            var avatar = (AvatarComponent)WorldUI;
+            avatar.CensorshipFlags = flags;
+            if (flags != 0) avatar.IsChild = !IsPet && IsChild;
+        }
+
         public void FractionalAnim(float fraction)
         {
             var avatar = (VMAvatar)this;
@@ -753,9 +760,7 @@ namespace FSO.SimAntics
             if (UseWorld)
             {
                 ((AvatarComponent)WorldUI).RadianDirection = (double)(_RadianDirection - TurnVelocity * fraction);
-                var censorFlags = GetPersonData(VMPersonDataVariable.CensorshipFlags);
-                ((AvatarComponent)WorldUI).CensorshipFlags = censorFlags;
-
+                ShowCensorship(GetPersonData(VMPersonDataVariable.CensorshipFlags));
             }
         }
 
@@ -971,6 +976,7 @@ namespace FSO.SimAntics
                     }
                     break;
                 case VMPersonDataVariable.CensorshipFlags:
+                    if (UseWorld) ShowCensorship(value);
                     break;
             }
             PersonData[(ushort)variable] = value;

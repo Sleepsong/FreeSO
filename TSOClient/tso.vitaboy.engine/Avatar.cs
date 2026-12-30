@@ -15,41 +15,6 @@ namespace FSO.Vitaboy
     /// </summary>
     public abstract class Avatar : _3DComponent
     {
-        // Debug logging for censorship system
-        private static string _logPath;
-        private static object _logLock = new object();
-        public static bool CensorDebugEnabled = true;
-        private static bool _logInitialized = false;
-
-        // DEBUG: Set to true to force censorship on ALL body parts for testing
-        // This will make ALL avatars show the mosaic blur - just for testing!
-        public static bool FORCE_CENSOR_TEST = false;
-
-        private static void InitLog()
-        {
-            if (_logInitialized) return;
-            _logInitialized = true;
-
-            // Try desktop first, fall back to current directory
-            var desktop = Environment.GetFolderPath(Environment.SpecialFolder.Desktop);
-            if (string.IsNullOrEmpty(desktop) || !Directory.Exists(desktop))
-            {
-                desktop = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-            }
-            if (string.IsNullOrEmpty(desktop) || !Directory.Exists(desktop))
-            {
-                desktop = ".";
-            }
-            _logPath = Path.Combine(desktop, "simitone_censor_debug.log");
-
-            try
-            {
-                File.AppendAllText(_logPath, $"\n\n=== Simitone Censor Debug Log Started {DateTime.Now} ===\n");
-                File.AppendAllText(_logPath, $"Log path: {_logPath}\n");
-            }
-            catch { }
-        }
-
         public List<AvatarBindingInstance> Bindings = new List<AvatarBindingInstance>();
         public static Effect Effect;
         public Skeleton Skeleton { get; set; }
@@ -60,12 +25,6 @@ namespace FSO.Vitaboy
         public float HeadObjectSpeedyVel;
         public bool HideHead;
         protected Matrix[] SkelBones;
-
-        /// <summary>
-        /// Virtual property for skin tone access in censorship rendering.
-        /// Override in SimAvatar to return the actual skin tone.
-        /// </summary>
-        protected virtual AppearanceType? SkinToneForCensor => null;
 
         public static void setVitaboyEffect(Effect e) {
             Effect = e;
@@ -308,66 +267,8 @@ namespace FSO.Vitaboy
         public static int DefaultTechnique = 0;
         public Vector4 AmbientLight = Vector4.One;
 
-        // Censorship pixelation effect resources
-        private static SpriteBatch _censorSpriteBatch;
-
-        // Per-skin-tone mosaic textures for censorship
-        private static Dictionary<AppearanceType, Texture2D> _mosaicTextures = new Dictionary<AppearanceType, Texture2D>();
-
-        private static Texture2D GetMosaicTexture(GraphicsDevice device, AppearanceType skinTone)
-        {
-            if (_mosaicTextures.TryGetValue(skinTone, out var tex) && !tex.IsDisposed)
-                return tex;
-
-            // Color palettes per skin tone (base + variations, opaque)
-            Color[] colors = skinTone switch
-            {
-                AppearanceType.Light => new Color[] {
-                    new Color(255, 224, 196),  // light base
-                    new Color(255, 210, 180),
-                    new Color(248, 216, 188),
-                    new Color(255, 200, 170)
-                },
-                AppearanceType.Medium => new Color[] {
-                    new Color(224, 172, 132),  // medium base
-                    new Color(210, 160, 120),
-                    new Color(200, 150, 110),
-                    new Color(215, 165, 125)
-                },
-                AppearanceType.Dark => new Color[] {
-                    new Color(140, 90, 60),    // dark base
-                    new Color(130, 80, 50),
-                    new Color(150, 95, 65),
-                    new Color(120, 75, 45)
-                },
-                _ => new Color[] {  // fallback = Dark
-                    new Color(140, 90, 60),
-                    new Color(130, 80, 50),
-                    new Color(150, 95, 65),
-                    new Color(120, 75, 45)
-                }
-            };
-
-            // Generate 64x64 texture with 8x8 grid
-            int size = 64, gridSize = 8;
-            var data = new Color[size * size];
-
-            for (int y = 0; y < size; y++)
-            {
-                for (int x = 0; x < size; x++)
-                {
-                    int gridX = x / (size / gridSize);
-                    int gridY = y / (size / gridSize);
-                    int colorIndex = (gridX * 3 + gridY * 7) % colors.Length;
-                    data[y * size + x] = colors[colorIndex];
-                }
-            }
-
-            var texture = new Texture2D(device, size, size);
-            texture.SetData(data);
-            _mosaicTextures[skinTone] = texture;
-            return texture;
-        }
+        /// <summary>Pixelates this Sim, if it was prepared since the last time this Sim was drawn.</summary>
+        public AvatarCensor Censor;
 
         /// <summary>
         /// Draws the meshes making up this Avatar instance.
@@ -422,29 +323,10 @@ namespace FSO.Vitaboy
             }
         }
 
-        private static int _lastLoggedCensorFlags = -1;
-        private static DateTime _lastCensorLog = DateTime.MinValue;
-
-        public void DrawGeometry(Microsoft.Xna.Framework.Graphics.GraphicsDevice device, Effect effect, int censorshipFlags = 0)
+        public void DrawGeometry(Microsoft.Xna.Framework.Graphics.GraphicsDevice device, Effect effect)
         {
-            // DEBUG: Force censorship test mode - censor ALL body parts
-            if (FORCE_CENSOR_TEST)
-            {
-                censorshipFlags = 0xFF; // All flags on - Pelvis, Spine, Head, Hands, Feet, FullBody
-            }
-
-            // Debug log censorship flags (throttled to avoid spam)
-            if (censorshipFlags != 0 && (censorshipFlags != _lastLoggedCensorFlags || (DateTime.Now - _lastCensorLog).TotalSeconds > 2))
-            {
-                _lastLoggedCensorFlags = censorshipFlags;
-                _lastCensorLog = DateTime.Now;
-            }
-
             if (SkelBones == null) ReloadSkeleton();
             effect.Parameters["SkelBindings"].SetValue(SkelBones);
-
-            // Check if censorship is active (either from game or forced for testing)
-            bool showCensorBlur = censorshipFlags != 0 || FORCE_CENSOR_TEST;
 
             lock (Bindings)
             {
@@ -472,11 +354,11 @@ namespace FSO.Vitaboy
                     }
                 }
 
-                // If censorship is active, draw mosaic overlay at pelvis position
-                if (showCensorBlur)
-                {
-                    DrawCensoredMeshesPixelated(device, effect, censorshipFlags);
-                }
+            }
+
+            if (Censor?.Ready == true && effect.CurrentTechnique != effect.Techniques[1])
+            {
+                Censor.Draw(device);
             }
 
             //skip drawing shadows if we're drawing id
@@ -521,92 +403,6 @@ namespace FSO.Vitaboy
             }
 
             DrawHeadObject(device, effect);
-        }
-
-        /// <summary>
-        /// Draws a simple procedural mosaic at the pelvis position.
-        /// Uses fixed sizes based on zoom level for consistent appearance.
-        /// </summary>
-        private void DrawCensoredMeshesPixelated(GraphicsDevice device, Effect effect, int censorshipFlags)
-        {
-            // Get skin tone (default to Dark if unknown, per user request)
-            var skinTone = SkinToneForCensor ?? AppearanceType.Dark;
-            var mosaicTexture = GetMosaicTexture(device, skinTone);
-
-            if (_censorSpriteBatch == null || _censorSpriteBatch.IsDisposed)
-                _censorSpriteBatch = new SpriteBatch(device);
-
-            // Get pelvis screen position
-            var viewMatrix = effect.Parameters["View"].GetValueMatrix();
-            var projMatrix = effect.Parameters["Projection"].GetValueMatrix();
-            var worldMatrix = effect.Parameters["World"].GetValueMatrix();
-
-            Vector3 pelvisWorld = Vector3.Zero;
-            if (Skeleton != null)
-            {
-                var pelvisBone = Skeleton.GetBone("PELVIS");
-                if (pelvisBone != null)
-                    pelvisWorld = Vector3.Transform(pelvisBone.AbsolutePosition, worldMatrix);
-            }
-
-            var viewport = device.Viewport;
-            var screenPos = viewport.Project(pelvisWorld, projMatrix, viewMatrix, Matrix.Identity);
-
-            if (screenPos.Z < 0 || screenPos.Z > 1) return;
-
-            // Fixed size - simple and reliable
-            // Use projection diagonal to estimate zoom (works for both 2D and 3D)
-            int censorSize = 50; // default
-            bool isPerspective = Math.Abs(projMatrix.M34) > 0.0001f;
-
-            if (!isPerspective)
-            {
-                // 2D orthographic - use projection scale
-                float scale = Math.Abs(projMatrix.M11);
-                if (scale > 0.015f) censorSize = 70;       // Near
-                else if (scale > 0.008f) censorSize = 50;  // Medium
-                else censorSize = 35;                       // Far
-            }
-
-            int censorWidth = censorSize;
-            int censorHeight = (int)(censorSize * 1.4f);
-            int halfWidth = censorWidth / 2;
-            int halfHeight = censorHeight / 2;
-            var destRect = new Rectangle(
-                (int)screenPos.X - halfWidth,
-                (int)screenPos.Y - halfHeight,
-                censorWidth,
-                censorHeight
-            );
-
-            //in 3D, whatever is between the camera and the Sim hides the mosaic too. It's placed at the Sim's near side, as
-            //the Sim's own body would hide it otherwise.
-            var depth = 0f;
-            if (isPerspective)
-            {
-                var camera = Matrix.Invert(viewMatrix).Translation;
-                var toCamera = camera - pelvisWorld;
-                if (toCamera.LengthSquared() > 4f)
-                {
-                    toCamera.Normalize();
-                    depth = MathHelper.Clamp(viewport.Project(pelvisWorld + toCamera * 1.25f, projMatrix, viewMatrix, Matrix.Identity).Z, 0, 1);
-                }
-            }
-
-            //the sprite batch leaves its own render states behind. Without depth testing, everyone drawn after a censored
-            //Sim was drawn through the furniture in front of them.
-            var oldBlend = device.BlendState;
-            var oldDepth = device.DepthStencilState;
-            var oldRaster = device.RasterizerState;
-            var oldSampler = device.SamplerStates[0];
-            _censorSpriteBatch.Begin(SpriteSortMode.Immediate, BlendState.AlphaBlend, SamplerState.PointClamp,
-                isPerspective ? DepthStencilState.DepthRead : DepthStencilState.None, RasterizerState.CullNone);
-            _censorSpriteBatch.Draw(mosaicTexture, destRect, null, Color.White, 0f, Vector2.Zero, SpriteEffects.None, depth);
-            _censorSpriteBatch.End();
-            device.BlendState = oldBlend;
-            device.DepthStencilState = oldDepth;
-            device.RasterizerState = oldRaster;
-            device.SamplerStates[0] = oldSampler;
         }
 
         public void DrawHeadObject(GraphicsDevice device, Effect effect)

@@ -63,7 +63,26 @@ namespace FSO.LotView
             //}
         }
 
-        public void DrawAvatars(GraphicsDevice gd, WorldState state)
+        /// <summary>
+        /// Prepares the pixelation of the Sims that need it. Uses other render targets, so call it before the lot is drawn.
+        /// </summary>
+        /// <param name="viewSize">The size, in pixels, of what the lot is going to be drawn to.</param>
+        public void PreDrawCensors(GraphicsDevice gd, WorldState state, Point viewSize)
+        {
+            if (!Blueprint.Avatars.Any(x => x.CensorshipFlags != 0)) return;
+            PrepareAvatarEffect(gd, state);
+            foreach (var avatar in Blueprint.Avatars)
+            {
+                if (avatar.Level <= state.Level)
+                {
+                    gd.RasterizerState = RasterizerState.CullCounterClockwise;
+                    avatar.PreDrawCensor(gd, state, viewSize);
+                }
+            }
+            gd.RasterizerState = RasterizerState.CullNone;
+        }
+
+        private void PrepareAvatarEffect(GraphicsDevice gd, WorldState state)
         {
             gd.DepthStencilState = DepthStencilState.Default;
             gd.BlendState = BlendState.AlphaBlend;
@@ -77,6 +96,11 @@ namespace FSO.LotView
 
             effect.Parameters["View"].SetValue(state.View);
             effect.Parameters["Projection"].SetValue(state.Projection);
+        }
+
+        public void DrawAvatars(GraphicsDevice gd, WorldState state)
+        {
+            PrepareAvatarEffect(gd, state);
 
             var _2d = state._2D;
             var pxOffset = -state.WorldSpace.GetScreenOffset();

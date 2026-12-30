@@ -20,10 +20,7 @@ namespace FSO.LotView.Components
         public int ALevel = 0;
         public _2DStandaloneSprite HeadlineSprite;
         public int CensorshipFlags; // Set by VMAvatar for private activity blur
-
-        // Debug: periodic logging of censorship state
-        private static DateTime _lastPeriodicLog = DateTime.MinValue;
-        private static int _drawCount = 0;
+        public bool IsChild;
 
         internal VisualMario MyMario;
 
@@ -213,8 +210,44 @@ namespace FSO.LotView.Components
                 effect.Parameters["World"].SetValue(world);
                 pass.Apply();
 
-                Avatar.DrawGeometry(device, effect, CensorshipFlags);
+                Avatar.DrawGeometry(device, effect);
             }
+        }
+
+        private Color GetMeshColor()
+        {
+            if ((DisplayFlags & AvatarDisplayFlags.ShowAsGhost) > 0) return new Color(32, 255, 96) * 0.66f;
+            if (IsDead) return new Color(255, 255, 255, 64);
+            return Color.White;
+        }
+
+        private Matrix GetMeshWorld()
+        {
+            var result = Matrix.CreateRotationY((float)(Math.PI - RadianDirection)) * this.World;
+            if (Scale != 1f) result = Matrix.CreateScale(Scale) * result;
+            return result;
+        }
+
+        /// <summary>
+        /// Gets the pixelation ready, if this Sim needs it. Before the lot is drawn, as it uses another render target.
+        /// Expects the avatar effect to be set up as for drawing Sims.
+        /// </summary>
+        public void PreDrawCensor(GraphicsDevice device, WorldState state, Point viewSize)
+        {
+            if (CensorshipFlags == 0 || !Visible || Avatar?.Skeleton == null) return;
+            if (Avatar.Censor == null) Avatar.Censor = new AvatarCensor();
+            Avatar.Position = WorldSpace.GetWorldFromTile(Position);
+            var world = GetMeshWorld();
+            var color = GetMeshColor();
+            Avatar.LightPositions = null; //no shadow
+            var projection = WorldContent.AvatarEffect.Parameters["Projection"];
+            Avatar.Censor.Prepare(device, Avatar.Skeleton, CensorshipFlags, IsChild, IsChild || (Gender & 1) != 0, viewSize,
+                world, state.View, state.Projection, (crop) =>
+                {
+                    projection.SetValue(crop);
+                    DrawAvatarMesh(device, state, world, color);
+                });
+            projection.SetValue(state.Projection);
         }
 
         public override void Draw(GraphicsDevice device, WorldState world)
@@ -230,14 +263,8 @@ namespace FSO.LotView.Components
 
             if (Avatar != null){
 
-                Color col = Color.White;
-                if ((DisplayFlags & AvatarDisplayFlags.ShowAsGhost) > 0) col = new Color(32, 255, 96) * 0.66f;
-                else if (IsDead) col = new Color(255, 255, 255, 64);
-
                 Avatar.LightPositions = (WorldConfig.Current.AdvancedLighting)?CloseLightPositions(Position):null;
-                var newWorld = Matrix.CreateRotationY((float)(Math.PI - RadianDirection)) * this.World;
-                if (Scale != 1f) newWorld = Matrix.CreateScale(Scale) * newWorld;
-                DrawAvatarMesh(device, world, newWorld, col);
+                DrawAvatarMesh(device, world, GetMeshWorld(), GetMeshColor());
                 //world._3D.DrawMesh(newWorld, Avatar, (short)ObjectID, (Room>65530 || Room == 0)?Room:blueprint.Rooms[Room].Base, col, ALevel); 
             }
 
@@ -296,6 +323,7 @@ namespace FSO.LotView.Components
         public void Dispose()
         {
             HeadlineSprite?.Dispose();
+            Avatar?.Censor?.Dispose();
         }
     }
 }

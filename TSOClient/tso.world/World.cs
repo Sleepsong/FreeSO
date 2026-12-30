@@ -668,6 +668,11 @@ namespace FSO.LotView
             State._2D.Begin(this.State.Camera2D);
             Blueprint.Changes.PreDraw(device, State);
             Static?.PreDraw(device, State);
+            if (Visible)
+            {
+                var target = UseBackbuffer ? PPXDepthEngine.GetBackbuffer() : null;
+                Entities?.PreDrawCensors(device, State, (target == null) ? new Point(device.Viewport.Width, device.Viewport.Height) : new Point(target.Width, target.Height));
+            }
 
             if (UseBackbuffer && Visible)
             {
